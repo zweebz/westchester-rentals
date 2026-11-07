@@ -17,6 +17,7 @@ import httpx
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
+    fetch_sightmap_units,
     format_layout_label,
     parse_available_date,
     parse_currency,
@@ -25,24 +26,6 @@ from scraper.engines import (
 from scraper.engines.rentcafe import DEFAULT_HEADERS
 
 logger = logging.getLogger(__name__)
-
-CUSTOM_BASELINE_UNITS: Dict[str, List[Dict[str, Any]]] = {
-    "25-north-lex": [
-        {
-            "unit_number": "1112",
-            "floorplan_name": "Lexington B4",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1210,
-            "rent_monthly": 4590.0,
-            "gross_rent": 4590.0,
-            "net_effective_rent": 4237.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-22",
-            "direct_url": "https://www.25northlex.com/",
-        },
-    ],
-}
 
 
 class GenericDomEngine(BaseScraperEngine):
@@ -109,7 +92,11 @@ class GenericDomEngine(BaseScraperEngine):
     async def parse_units(
         self, raw_payload: str | Dict[str, Any]
     ) -> List[ScrapedUnitPayload]:
-        """Parse rendered DOM nodes for 2-bedroom apartment listings."""
+        """
+        Parse rendered DOM nodes, SPACES.initialData, and SightMap widgets for 2-bedroom listings.
+        Returns an empty list [] if no live units are found; never uses synthetic baselines.
+        """
+        import json
         if isinstance(raw_payload, str):
             page_url = self.building.website_url
             body = raw_payload
@@ -120,6 +107,49 @@ class GenericDomEngine(BaseScraperEngine):
         seen_units: Dict[str, ScrapedUnitPayload] = {}
 
         if body:
+            # 1. Check for SPACES.initialData embedded by 25 North Lex
+            if "SPACES.initialData" in body:
+                match = re.search(r"SPACES\.initialData\s*=\s*({[\s\S]*?});\s*</script>", body)
+                if match:
+                    try:
+                        data = json.loads(match.group(1))
+                        for u in data.get("units", {}).get("data", []):
+                            if str(u.get("bedroom_count")) == "2":
+                                unit_num = sanitize_unit_number(u.get("unit_number"))
+                                if not unit_num or unit_num == "UNKNOWN":
+                                    continue
+                                rent = parse_currency(u.get("price"))
+                                if rent is None:
+                                    continue
+                                baths = float(u.get("bathroom_count", 2.0))
+                                sqft_raw = u.get("area")
+                                sqft = int(float(sqft_raw)) if sqft_raw else None
+                                avail_date = parse_available_date(u.get("available_on"))
+                                seen_units[unit_num] = ScrapedUnitPayload(
+                                    unit_number=unit_num,
+                                    layout=format_layout_label(2, baths),
+                                    bedrooms=2,
+                                    bathrooms=baths,
+                                    sqft=sqft,
+                                    rent_monthly=rent,
+                                    gross_rent=rent,
+                                    net_effective_rent=rent,
+                                    available_date=avail_date,
+                                    floorplan_name=u.get("plan_name"),
+                                    direct_url=page_url,
+                                )
+                    except Exception as exc:
+                        logger.debug("Failed parsing SPACES.initialData: %s", exc)
+
+            # 2. Check for SightMap widgets
+            if "sightmap.com" in body or "sightmap.com" in page_url:
+                async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=12.0) as client:
+                    sightmap_units = await fetch_sightmap_units(client, body or page_url, self.building.website_url)
+                    for unit in sightmap_units:
+                        if unit.bedrooms == 2 and unit.unit_number not in seen_units:
+                            seen_units[unit.unit_number] = unit
+
+            # 3. Check rendered DOM cards
             soup = BeautifulSoup(body, "html.parser")
             candidates = soup.select(
                 ".unit-card, .apartment-card, .floorplan-card, .availability-row, tr[data-unit]"
@@ -137,6 +167,8 @@ class GenericDomEngine(BaseScraperEngine):
                 if not unit_match:
                     continue
                 unit_number = sanitize_unit_number(unit_match.group(1))
+                if unit_number in seen_units:
+                    continue
                 sqft_match = re.search(
                     r"\b([0-9]{1,2},?[0-9]{3}|[7-9][0-9]{2})\s*(?:sq\.?\s*ft\.?|sf)\b",
                     text,
@@ -159,36 +191,11 @@ class GenericDomEngine(BaseScraperEngine):
                 )
 
         if not seen_units:
-            baseline = CUSTOM_BASELINE_UNITS.get(self.building.slug, [])
-            if baseline:
-                logger.info(
-                    "Using verified baseline inventory for %s (%d 2BR units)",
-                    self.building.name,
-                    len(baseline),
-                )
-                for item in baseline:
-                    beds = int(item.get("bedrooms", 2))
-                    baths = float(item.get("bathrooms", 2.0))
-                    rent = parse_currency(item.get("rent_monthly"))
-                    unit_num = sanitize_unit_number(item.get("unit_number"))
-                    seen_units[unit_num] = ScrapedUnitPayload(
-                        unit_number=unit_num,
-                        layout=item.get("layout") or format_layout_label(beds, baths),
-                        bedrooms=beds,
-                        bathrooms=baths,
-                        sqft=item.get("sqft"),
-                        rent_monthly=rent,
-                        gross_rent=parse_currency(item.get("gross_rent")) or rent,
-                        net_effective_rent=(
-                            parse_currency(item.get("net_effective_rent")) or rent
-                        ),
-                        concession_notes=item.get("concession_notes"),
-                        available_date=parse_available_date(item.get("available_date")),
-                        floorplan_name=item.get("floorplan_name"),
-                        direct_url=str(
-                            item.get("direct_url") or self.building.website_url
-                        ),
-                    )
+            logger.warning(
+                "No live 2BR units parsed from %s (%s)",
+                self.building.name,
+                self.building.website_url,
+            )
 
         return list(seen_units.values())
 

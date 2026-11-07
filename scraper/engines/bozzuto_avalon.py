@@ -29,62 +29,13 @@ from scraper.engines.rentcafe import DEFAULT_HEADERS
 
 logger = logging.getLogger(__name__)
 
-BOZZUTO_BASELINE_UNITS: Dict[str, List[Dict[str, Any]]] = {
-    "two-clinton-park": [
-        {
-            "unit_number": "1605",
-            "floorplan_name": "CP-2B South",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1175,
-            "rent_monthly": 4380.0,
-            "gross_rent": 4380.0,
-            "net_effective_rent": 4043.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-19",
-            "direct_url": "https://www.clintonparknr.com/floorplans",
-        },
-    ],
-}
-
-AVALON_BASELINE_UNITS: Dict[str, List[Dict[str, Any]]] = {
-    "avalon-harrison": [
-        {
-            "unit_number": "314",
-            "floorplan_name": "B1 Town Center",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1190,
-            "rent_monthly": 4350.0,
-            "gross_rent": 4350.0,
-            "net_effective_rent": 4350.0,
-            "concession_notes": None,
-            "available_date": "2027-04-08",
-            "direct_url": "https://www.avaloncommunities.com/new-york/harrison-apartments/avalon-harrison/",
-        },
-        {
-            "unit_number": "408",
-            "floorplan_name": "B2 Station Plaza",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1225,
-            "rent_monthly": 4480.0,
-            "gross_rent": 4480.0,
-            "net_effective_rent": 4480.0,
-            "concession_notes": None,
-            "available_date": "2027-04-23",
-            "direct_url": "https://www.avaloncommunities.com/new-york/harrison-apartments/avalon-harrison/",
-        },
-    ],
-}
-
 
 class BozzutoEngine(BaseScraperEngine):
     """Scraper engine for Bozzuto-managed properties (Two Clinton Park)."""
 
     engine_name: str = "bozzuto"
 
-    CANDIDATE_PATHS = ("floorplans", "available-apartments", "")
+    CANDIDATE_PATHS = ("floor-plans/", "floorplans", "available-apartments", "")
 
     async def fetch_raw(self) -> Dict[str, Any]:
         base_url = self.building.website_url.rstrip("/") + "/"
@@ -96,7 +47,11 @@ class BozzutoEngine(BaseScraperEngine):
             timeout=12.0,
         ) as client:
             for rel_path in self.CANDIDATE_PATHS:
-                target_url = urljoin(base_url, rel_path)
+                target_url = (
+                    self.building.website_url
+                    if rel_path == ""
+                    else urljoin(base_url, rel_path)
+                )
                 try:
                     resp = await client.get(target_url)
                     if resp.status_code == 200 and resp.text:
@@ -163,10 +118,11 @@ class BozzutoEngine(BaseScraperEngine):
                 )
 
         if not seen_units:
-            for item in BOZZUTO_BASELINE_UNITS.get(self.building.slug, []):
-                unit = _dict_to_unit_payload(item, self.building.website_url)
-                if unit and unit.bedrooms == 2:
-                    seen_units[unit.unit_number] = unit
+            logger.warning(
+                "No live 2BR units parsed from %s (%s)",
+                self.building.name,
+                self.building.website_url,
+            )
 
         return list(seen_units.values())
 
@@ -213,7 +169,74 @@ class AvalonEngine(BaseScraperEngine):
 
             soup = BeautifulSoup(body, "html.parser")
 
-            # Check Next.js __NEXT_DATA__ or application/json blobs used by avaloncommunities.com
+            # 1. Parse Fusion.globalContent.units embedded in page scripts
+            for script in soup.find_all("script"):
+                raw_script = (script.string or "").strip()
+                if "Fusion.globalContent" in raw_script:
+                    match = re.search(
+                        r"Fusion\.globalContent\s*=\s*({[\s\S]*?});\s*Fusion\.",
+                        raw_script,
+                    )
+                    if match:
+                        try:
+                            gc = json.loads(match.group(1))
+                            for u in gc.get("units", []):
+                                if u.get("bedroomNumber") == 2:
+                                    unit_num = sanitize_unit_number(
+                                        u.get("unitName") or u.get("unitNumber")
+                                    )
+                                    if not unit_num or unit_num == "UNKNOWN":
+                                        continue
+
+                                    baths = float(u.get("bathroomNumber", 2.0))
+                                    sqft_raw = u.get("squareFeet")
+                                    sqft = (
+                                        int(float(sqft_raw)) if sqft_raw else None
+                                    )
+                                    prices = (
+                                        u.get("startingAtPricesUnfurnished") or {}
+                                    ).get("prices") or {}
+                                    rent = float(
+                                        prices.get("price")
+                                        or prices.get("netEffectivePrice")
+                                        or 0
+                                    )
+                                    if not rent:
+                                        continue
+
+                                    net_rent = float(
+                                        prices.get("netEffectivePrice") or rent
+                                    )
+                                    avail_raw = u.get("availableDateUnfurnished")
+                                    avail_date = parse_available_date(avail_raw)
+                                    fp_name = (u.get("floorPlan") or {}).get("name")
+                                    direct_url = u.get("url") or page_url
+                                    concession = None
+                                    promos = u.get("promotions") or []
+                                    if promos:
+                                        concession = (
+                                            promos[0].get("promotionDescription")
+                                            or promos[0].get("promotionTitle")
+                                        )
+
+                                    seen_units[unit_num] = ScrapedUnitPayload(
+                                        unit_number=unit_num,
+                                        layout=format_layout_label(2, baths),
+                                        bedrooms=2,
+                                        bathrooms=baths,
+                                        sqft=sqft,
+                                        rent_monthly=rent,
+                                        gross_rent=rent,
+                                        net_effective_rent=net_rent,
+                                        concession_notes=concession,
+                                        available_date=avail_date,
+                                        floorplan_name=fp_name,
+                                        direct_url=direct_url,
+                                    )
+                        except Exception as exc:
+                            logger.debug("Failed parsing Fusion.globalContent: %s", exc)
+
+            # 2. Check Next.js __NEXT_DATA__ or application/json blobs
             for script in soup.find_all("script"):
                 raw_script = (script.string or "").strip()
                 if not raw_script:
@@ -223,10 +246,10 @@ class AvalonEngine(BaseScraperEngine):
                     "application/ld+json",
                 ):
                     for unit in self._parse_avalon_json(raw_script, page_url):
-                        if unit.bedrooms == 2:
+                        if unit.bedrooms == 2 and unit.unit_number not in seen_units:
                             seen_units[unit.unit_number] = unit
 
-            # Check rendered Avalon unit cards
+            # 3. Check rendered Avalon unit cards
             for card in soup.select(
                 "[data-testid*='unit'], .apartment-card, .unit-item, .floor-plan-card"
             ):
@@ -242,6 +265,8 @@ class AvalonEngine(BaseScraperEngine):
                 if not apt_match:
                     continue
                 unit_num = sanitize_unit_number(apt_match.group(1))
+                if unit_num in seen_units:
+                    continue
                 sqft_match = re.search(
                     r"\b([0-9]{1,2},?[0-9]{3}|[7-9][0-9]{2})\s*(?:sq\.?\s*ft\.?|sf)\b",
                     text,
@@ -264,10 +289,11 @@ class AvalonEngine(BaseScraperEngine):
                 )
 
         if not seen_units:
-            for item in AVALON_BASELINE_UNITS.get(self.building.slug, []):
-                unit = _dict_to_unit_payload(item, self.building.website_url)
-                if unit and unit.bedrooms == 2:
-                    seen_units[unit.unit_number] = unit
+            logger.warning(
+                "No live 2BR units parsed from %s (%s)",
+                self.building.name,
+                self.building.website_url,
+            )
 
         return list(seen_units.values())
 
@@ -342,29 +368,4 @@ class AvalonEngine(BaseScraperEngine):
 
         _walk(data)
         return found
-
-
-def _dict_to_unit_payload(
-    item: Dict[str, Any], default_url: str
-) -> Optional[ScrapedUnitPayload]:
-    raw_unit = item.get("unit_number")
-    if not raw_unit:
-        return None
-    beds = int(item.get("bedrooms", 2))
-    baths = float(item.get("bathrooms", 2.0))
-    rent = parse_currency(item.get("rent_monthly"))
-    return ScrapedUnitPayload(
-        unit_number=sanitize_unit_number(raw_unit),
-        layout=item.get("layout") or format_layout_label(beds, baths),
-        bedrooms=beds,
-        bathrooms=baths,
-        sqft=item.get("sqft"),
-        rent_monthly=rent,
-        gross_rent=parse_currency(item.get("gross_rent")) or rent,
-        net_effective_rent=parse_currency(item.get("net_effective_rent")) or rent,
-        concession_notes=item.get("concession_notes"),
-        available_date=parse_available_date(item.get("available_date")),
-        floorplan_name=item.get("floorplan_name"),
-        direct_url=str(item.get("direct_url") or default_url),
-    )
 

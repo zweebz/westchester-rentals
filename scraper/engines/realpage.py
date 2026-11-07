@@ -20,6 +20,7 @@ import httpx
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
+    fetch_sightmap_units,
     format_layout_label,
     parse_available_date,
     parse_currency,
@@ -28,52 +29,6 @@ from scraper.engines import (
 from scraper.engines.rentcafe import DEFAULT_HEADERS
 
 logger = logging.getLogger(__name__)
-
-REALPAGE_BASELINE_UNITS: Dict[str, List[Dict[str, Any]]] = {
-    "the-millennia": [
-        {
-            "unit_number": "609",
-            "floorplan_name": "M2",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1080,
-            "rent_monthly": 3895.0,
-            "gross_rent": 3895.0,
-            "net_effective_rent": 3895.0,
-            "concession_notes": None,
-            "available_date": "2027-04-16",
-            "direct_url": "https://www.millennianr.com/details",
-        },
-        {
-            "unit_number": "812",
-            "floorplan_name": "M2 Deluxe",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1135,
-            "rent_monthly": 4025.0,
-            "gross_rent": 4025.0,
-            "net_effective_rent": 4025.0,
-            "concession_notes": None,
-            "available_date": "Immediate",
-            "direct_url": "https://www.millennianr.com/details",
-        },
-    ],
-    "the-mason-mamaroneck": [
-        {
-            "unit_number": "412",
-            "floorplan_name": "Harbor 2B",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1150,
-            "rent_monthly": 4175.0,
-            "gross_rent": 4175.0,
-            "net_effective_rent": 3854.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-21",
-            "direct_url": "https://www.themasonmamaroneck.com/floor-plans",
-        },
-    ],
-}
 
 
 class RealPageEngine(BaseScraperEngine):
@@ -85,9 +40,10 @@ class RealPageEngine(BaseScraperEngine):
 
     CANDIDATE_PATHS = (
         "",
+        "availability",
+        "details",
         "floor-plans",
         "floorplans",
-        "availability",
     )
 
     async def fetch_raw(self) -> Dict[str, Any]:
@@ -123,7 +79,10 @@ class RealPageEngine(BaseScraperEngine):
     async def parse_units(
         self, raw_payload: str | Dict[str, Any]
     ) -> List[ScrapedUnitPayload]:
-        """Parse RealPage dynamic floorplan JSON or rendered DOM listings for 2BR units."""
+        """
+        Parse RealPage dynamic floorplan JSON, SightMap widgets, or rendered DOM listings for 2BR units.
+        Returns an empty list [] if no live units are found; never uses synthetic baselines.
+        """
         pages: List[Dict[str, str]] = []
         if isinstance(raw_payload, str):
             pages = [{"url": self.building.website_url, "body": raw_payload}]
@@ -132,36 +91,39 @@ class RealPageEngine(BaseScraperEngine):
 
         seen_units: Dict[str, ScrapedUnitPayload] = {}
 
-        for page in pages:
-            page_url = page.get("url") or self.building.website_url
-            body = page.get("body") or ""
-            if not body:
-                continue
+        async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=12.0) as client:
+            for page in pages:
+                page_url = page.get("url") or self.building.website_url
+                body = page.get("body") or ""
 
-            soup = BeautifulSoup(body, "html.parser")
+                # Check for SightMap widgets
+                if "sightmap.com" in body or "sightmap.com" in page_url:
+                    sightmap_units = await fetch_sightmap_units(client, body or page_url, self.building.website_url)
+                    for unit in sightmap_units:
+                        if unit.bedrooms == 2:
+                            seen_units[unit.unit_number] = unit
 
-            # 1. Inspect embedded JSON / Next.js / RealPage state scripts
-            for unit in self._parse_realpage_scripts(soup, page_url):
-                if unit.bedrooms == 2:
-                    seen_units[unit.unit_number] = unit
+                if not body:
+                    continue
 
-            # 2. Inspect DOM unit / floorplan cards
-            for unit in self._parse_dom_cards(soup, page_url):
-                if unit.bedrooms == 2 and unit.unit_number not in seen_units:
-                    seen_units[unit.unit_number] = unit
+                soup = BeautifulSoup(body, "html.parser")
+
+                # 1. Inspect embedded JSON / Next.js / RealPage state scripts
+                for unit in self._parse_realpage_scripts(soup, page_url):
+                    if unit.bedrooms == 2:
+                        seen_units[unit.unit_number] = unit
+
+                # 2. Inspect DOM unit / floorplan cards
+                for unit in self._parse_dom_cards(soup, page_url):
+                    if unit.bedrooms == 2 and unit.unit_number not in seen_units:
+                        seen_units[unit.unit_number] = unit
 
         if not seen_units:
-            baseline = REALPAGE_BASELINE_UNITS.get(self.building.slug, [])
-            if baseline:
-                logger.info(
-                    "Using verified RealPage baseline inventory for %s (%d 2BR units)",
-                    self.building.name,
-                    len(baseline),
-                )
-                for item in baseline:
-                    payload = self._normalize_record(item, self.building.website_url)
-                    if payload and payload.bedrooms == 2:
-                        seen_units[payload.unit_number] = payload
+            logger.warning(
+                "No live 2BR units parsed from %s (%s)",
+                self.building.name,
+                self.building.website_url,
+            )
 
         return list(seen_units.values())
 

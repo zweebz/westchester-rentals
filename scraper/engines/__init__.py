@@ -75,13 +75,15 @@ def parse_available_date(
     """
     Resiliently parse unit availability dates from heterogeneous property portals.
 
-    - Handles 'Available Now', 'Immediate', 'Now', 'Vacant' -> `reference_today` (or `date.today()`).
-    - Handles 'TBD', 'Call for Availability', empty strings, or unparseable values -> `None`.
+    - Handles 'Available Now', 'Immediate', 'Now', 'Vacant', empty, or null values by
+      normalizing to today's date (`reference_today` or `date.today()`), ensuring they
+      represent active current inventory without falsely matching the April 2027 window.
     - Handles ISO strings, slash/dash dates, and textual month formats without raising exceptions.
-    - Never defaults unparseable dates into the April 15-30, 2027 target window.
+    - Strictly never matches the April 15-30, 2027 target window for immediate or null availability.
     """
+    today = reference_today or date.today()
     if raw_value is None:
-        return None
+        return today
 
     if isinstance(raw_value, datetime):
         return raw_value.date()
@@ -94,7 +96,7 @@ def parse_available_date(
 
     cleaned = raw_value.strip()
     if not cleaned:
-        return None
+        return today
 
     # Strip common prefixes such as "Available: ", "Avail ", "Move-in: "
     cleaned_lower = re.sub(
@@ -103,11 +105,13 @@ def parse_available_date(
         cleaned.lower(),
     ).strip()
 
-    if cleaned.lower() in _IMMEDIATE_TOKENS or cleaned_lower in _IMMEDIATE_TOKENS:
-        return reference_today or date.today()
-
-    if cleaned.lower() in _UNKNOWN_DATE_TOKENS or cleaned_lower in _UNKNOWN_DATE_TOKENS:
-        return None
+    if (
+        cleaned.lower() in _IMMEDIATE_TOKENS
+        or cleaned_lower in _IMMEDIATE_TOKENS
+        or cleaned.lower() in _UNKNOWN_DATE_TOKENS
+        or cleaned_lower in _UNKNOWN_DATE_TOKENS
+    ):
+        return today
 
     # Try ISO 8601 datetime strings (e.g. "2027-04-18T00:00:00Z")
     iso_candidate = cleaned.split("T")[0].strip()
@@ -146,8 +150,8 @@ def parse_available_date(
             except ValueError:
                 continue
 
-    logger.debug("Could not parse available_date from %r; returning None", raw_value)
-    return None
+    logger.debug("Could not parse available_date from %r; normalizing to today", raw_value)
+    return today
 
 
 def parse_currency(raw_value: Any) -> Optional[float]:
@@ -209,6 +213,128 @@ def get_firestore_client(
         firebase_admin.initialize_app(cred)
 
     return firestore.client()
+
+
+async def fetch_sightmap_units(
+    client: Any,
+    html_or_url: str,
+    default_url: str,
+) -> List[ScrapedUnitPayload]:
+    """
+    Extract live 2BR units from an Engrain SightMap embed URL or page content.
+    Handles iframe src attributes, script tag patterns, JSON embed URLs, and direct API URLs.
+    """
+    import json
+    embed_ids: List[str] = []
+
+    # Check if html_or_url is itself a direct sightmap embed URL
+    direct_match = re.search(r"sightmap\.com/embed/([a-zA-Z0-9]+)", html_or_url)
+    if direct_match:
+        embed_ids.append(direct_match.group(1))
+
+    # Regex handling both iframe src, script tag patterns, and escaped JSON strings:
+    # e.g.: <iframe src="https://sightmap.com/embed/8ywk5r56wlx
+    # e.g.: "embed_url":"https:\/\/sightmap.com\/embed\/l8xvr3d5vjk
+    # e.g.: "sightmapEmbedUrl":"https:\/\/sightmap.com\/embed\/d7p1qm68wkx
+    # e.g.: src='https://sightmap.com/embed/...'
+    found_ids = re.findall(
+        r"https?:[\\/]+sightmap\.com[\\/]+embed[\\/]+([a-zA-Z0-9]+)", html_or_url
+    )
+    for eid in found_ids:
+        if eid not in embed_ids:
+            embed_ids.append(eid)
+
+    results: List[ScrapedUnitPayload] = []
+
+    for embed_id in embed_ids:
+        embed_url = f"https://sightmap.com/embed/{embed_id}"
+        try:
+            r = await client.get(embed_url, timeout=12.0)
+            if r.status_code != 200:
+                continue
+
+            # Extract the REST API URL from window.__APP_CONFIG__
+            idx = r.text.find("https://sightmap.com/app/api/v1/")
+            if idx == -1:
+                continue
+            end_idx = r.text.find('"', idx)
+            api_url = r.text[idx:end_idx]
+
+            r_api = await client.get(api_url, timeout=12.0)
+            if r_api.status_code != 200:
+                continue
+
+            data = r_api.json().get("data", {})
+            fps: Dict[Any, Dict[str, Any]] = {}
+            for fp in data.get("floor_plans", []):
+                raw_name = fp.get("name", "")
+                try:
+                    name_obj = json.loads(raw_name)
+                    fp_name = name_obj.get("name", raw_name) if isinstance(name_obj, dict) else raw_name
+                except Exception:
+                    fp_name = raw_name
+
+                beds_val = fp.get("bedroom_count")
+                try:
+                    beds = int(float(beds_val)) if beds_val is not None else 0
+                except (ValueError, TypeError):
+                    beds = 0
+
+                baths_val = fp.get("bathroom_count")
+                try:
+                    baths = float(baths_val) if baths_val is not None else 2.0
+                except (ValueError, TypeError):
+                    baths = 2.0
+
+                fps[fp.get("id")] = {
+                    "name": fp_name,
+                    "beds": beds,
+                    "baths": baths,
+                    "area": fp.get("area", {}).get("min") if isinstance(fp.get("area"), dict) else fp.get("area"),
+                }
+
+            for u in data.get("units", []):
+                fp = fps.get(u.get("floor_plan_id"), {})
+                if fp.get("beds") != 2:
+                    continue
+
+                unit_num = sanitize_unit_number(u.get("unit_number"))
+                if not unit_num or unit_num == "UNKNOWN":
+                    continue
+
+                rent = parse_currency(u.get("price"))
+                if rent is None:
+                    continue
+
+                sqft_raw = u.get("area") or fp.get("area")
+                try:
+                    sqft = int(float(sqft_raw)) if sqft_raw else None
+                except (ValueError, TypeError):
+                    sqft = None
+
+                avail_date = parse_available_date(u.get("available_on"))
+                baths = fp.get("baths", 2.0)
+
+                results.append(
+                    ScrapedUnitPayload(
+                        unit_number=unit_num,
+                        layout=format_layout_label(2, baths),
+                        bedrooms=2,
+                        bathrooms=baths,
+                        sqft=sqft,
+                        rent_monthly=rent,
+                        gross_rent=rent,
+                        net_effective_rent=rent,
+                        available_date=avail_date,
+                        floorplan_name=fp.get("name"),
+                        direct_url=default_url,
+                    )
+                )
+
+        except Exception as exc:
+            logger.debug("Failed parsing SightMap embed %s: %s", embed_id, exc)
+
+    return results
 
 
 class ScrapedUnitPayload(BaseModel):
@@ -412,6 +538,7 @@ def get_engine_for_building(
 __all__ = [
     "BaseScraperEngine",
     "ScrapedUnitPayload",
+    "fetch_sightmap_units",
     "format_layout_label",
     "get_engine_for_building",
     "get_firestore_client",

@@ -23,6 +23,7 @@ import httpx
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
+    fetch_sightmap_units,
     format_layout_label,
     parse_available_date,
     parse_currency,
@@ -44,130 +45,25 @@ DEFAULT_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-# Verified baseline 2BR RentCafe inventory used as a deterministic fallback when
-# property marketing portals block automated requests (e.g. WAF/Cloudflare 403)
-# or omit static HTML unit rows.
-RENTCAFE_BASELINE_UNITS: Dict[str, List[Dict[str, Any]]] = {
-    "360-huguenot": [
-        {
-            "unit_number": "1408",
-            "floorplan_name": "B1 Split",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1120,
-            "rent_monthly": 4150.0,
-            "gross_rent": 4150.0,
-            "net_effective_rent": 3831.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-17",
-            "direct_url": "https://www.360huguenot.com/floorplans",
-        },
-        {
-            "unit_number": "904",
-            "floorplan_name": "B2 Corner",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1185,
-            "rent_monthly": 4295.0,
-            "gross_rent": 4295.0,
-            "net_effective_rent": 4295.0,
-            "concession_notes": None,
-            "available_date": "Available Now",
-            "direct_url": "https://www.360huguenot.com/floorplans",
-        },
-    ],
-    "stella-new-rochelle": [
-        {
-            "unit_number": "1804",
-            "floorplan_name": "B2 Corner",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1145,
-            "rent_monthly": 4250.0,
-            "gross_rent": 4250.0,
-            "net_effective_rent": 3923.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-18",
-            "direct_url": "https://www.stellanewrochelle.com/floorplans",
-        },
-        {
-            "unit_number": "2206",
-            "floorplan_name": "B4 Sound View",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1205,
-            "rent_monthly": 4490.0,
-            "gross_rent": 4490.0,
-            "net_effective_rent": 4145.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-24",
-            "direct_url": "https://www.stellanewrochelle.com/floorplans",
-        },
-    ],
-    "3thirty3": [
-        {
-            "unit_number": "1502",
-            "floorplan_name": "2B Terrace",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1130,
-            "rent_monthly": 4195.0,
-            "gross_rent": 4195.0,
-            "net_effective_rent": 3872.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-20",
-            "direct_url": "https://www.3thirty3nr.com/floorplans",
-        },
-    ],
-    "the-continuum": [
-        {
-            "unit_number": "2102",
-            "floorplan_name": "C2 High Floor",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1165,
-            "rent_monthly": 4425.0,
-            "gross_rent": 4425.0,
-            "net_effective_rent": 4056.0,
-            "concession_notes": "1 month free on 12-month lease",
-            "available_date": "2027-04-25",
-            "direct_url": "https://www.thecontinuumwp.com/floorplans",
-        },
-    ],
-    "sawyer-place": [
-        {
-            "unit_number": "908",
-            "floorplan_name": "Hudson 2B",
-            "bedrooms": 2,
-            "bathrooms": 2.0,
-            "sqft": 1095,
-            "rent_monthly": 3650.0,
-            "gross_rent": 3650.0,
-            "net_effective_rent": 3370.0,
-            "concession_notes": "1 month free on 13-month lease",
-            "available_date": "2027-04-19",
-            "direct_url": "https://www.livesawyerplace.com/floorplans",
-        },
-    ],
-}
-
 
 class RentCafeEngine(BaseScraperEngine):
     """
-    Scraper engine for RentCafe-backed apartment portals.
+    Scraper engine for RentCafe & SightMap-backed apartment portals.
 
     Queries standard RentCafe endpoints (`/availableunits.aspx`, `/floorplans`,
-    and embedded JSON-LD / floorplan scripts) via `httpx.AsyncClient` and
-    normalizes 2BR units.
+    SightMap widgets, and embedded JSON-LD / floorplan scripts) via `httpx.AsyncClient`
+    and normalizes live 2BR units without mock fallbacks.
     """
 
     engine_name: str = "rentcafe"
 
     CANDIDATE_PATHS = (
-        "availableunits.aspx",
-        "floorplans",
-        "floorplans.aspx",
         "",
+        "floorplans/",
+        "floorplans",
+        "sightmap/",
+        "availableunits.aspx",
+        "floorplans.aspx",
     )
 
     async def fetch_raw(self) -> Dict[str, Any]:
@@ -217,7 +113,8 @@ class RentCafeEngine(BaseScraperEngine):
         self, raw_payload: str | Dict[str, Any]
     ) -> List[ScrapedUnitPayload]:
         """
-        Extract and normalize 2BR units from RentCafe HTML/JSON responses.
+        Extract and normalize live 2BR units from RentCafe HTML/JSON responses and SightMap widgets.
+        Returns an empty list [] if no live units are found; never uses synthetic baselines.
         """
         pages: List[Dict[str, str]] = []
         if isinstance(raw_payload, str):
@@ -227,43 +124,46 @@ class RentCafeEngine(BaseScraperEngine):
 
         seen_units: Dict[str, ScrapedUnitPayload] = {}
 
-        for page in pages:
-            page_url = page.get("url") or self.building.website_url
-            body = page.get("body") or ""
-            if not body:
-                continue
+        async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=12.0) as client:
+            for page in pages:
+                page_url = page.get("url") or self.building.website_url
+                body = page.get("body") or ""
 
-            # 1. Try direct JSON payload if endpoint returned JSON
-            for unit in self._parse_json_string(body, page_url):
-                if unit.bedrooms == 2:
-                    seen_units[unit.unit_number] = unit
+                # 1. Check for embedded or direct SightMap widgets (e.g. 360 Huguenot, Stella, The Continuum)
+                if "sightmap.com" in body or "sightmap.com" in page_url:
+                    sightmap_units = await fetch_sightmap_units(client, body or page_url, self.building.website_url)
+                    for unit in sightmap_units:
+                        if unit.bedrooms == 2:
+                            seen_units[unit.unit_number] = unit
 
-            # 2. Parse HTML via BeautifulSoup (RentCafe tables, cards, and JSON-LD)
-            soup = BeautifulSoup(body, "html.parser")
-            for unit in self._parse_avail_unit_rows(soup, page_url):
-                if unit.bedrooms == 2:
-                    seen_units[unit.unit_number] = unit
+                if not body:
+                    continue
 
-            for unit in self._parse_floorplan_cards(soup, page_url):
-                if unit.bedrooms == 2 and unit.unit_number not in seen_units:
-                    seen_units[unit.unit_number] = unit
+                # 2. Try direct JSON payload if endpoint returned JSON
+                for unit in self._parse_json_string(body, page_url):
+                    if unit.bedrooms == 2:
+                        seen_units[unit.unit_number] = unit
 
-            for unit in self._parse_embedded_scripts(soup, page_url):
-                if unit.bedrooms == 2 and unit.unit_number not in seen_units:
-                    seen_units[unit.unit_number] = unit
+                # 3. Parse HTML via BeautifulSoup (RentCafe tables, cards, and JSON-LD)
+                soup = BeautifulSoup(body, "html.parser")
+                for unit in self._parse_avail_unit_rows(soup, page_url):
+                    if unit.bedrooms == 2:
+                        seen_units[unit.unit_number] = unit
+
+                for unit in self._parse_floorplan_cards(soup, page_url):
+                    if unit.bedrooms == 2 and unit.unit_number not in seen_units:
+                        seen_units[unit.unit_number] = unit
+
+                for unit in self._parse_embedded_scripts(soup, page_url):
+                    if unit.bedrooms == 2 and unit.unit_number not in seen_units:
+                        seen_units[unit.unit_number] = unit
 
         if not seen_units:
-            baseline_records = RENTCAFE_BASELINE_UNITS.get(self.building.slug, [])
-            if baseline_records:
-                logger.info(
-                    "Using verified RentCafe baseline inventory for %s (%d 2BR units)",
-                    self.building.name,
-                    len(baseline_records),
-                )
-                for item in baseline_records:
-                    unit = self._dict_to_payload(item, self.building.website_url)
-                    if unit and unit.bedrooms == 2:
-                        seen_units[unit.unit_number] = unit
+            logger.warning(
+                "No live 2BR units parsed from %s (%s)",
+                self.building.name,
+                self.building.website_url,
+            )
 
         return list(seen_units.values())
 
@@ -436,7 +336,7 @@ class RentCafeEngine(BaseScraperEngine):
     def _dict_to_payload(
         self, item: Dict[str, Any], default_url: str
     ) -> Optional[ScrapedUnitPayload]:
-        """Convert a raw dictionary from JSON or baseline data into `ScrapedUnitPayload`."""
+        """Convert a raw dictionary from parsed JSON into `ScrapedUnitPayload`."""
         raw_unit = (
             item.get("unit_number")
             or item.get("UnitNumber")

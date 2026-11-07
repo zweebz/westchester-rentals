@@ -78,3 +78,4 @@ seedFirestore().catch((error) => {
   console.error("Failed to seed Firestore:", error);
   process.exit(1);
 });
+

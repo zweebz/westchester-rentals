@@ -30,3 +30,4 @@ if (isFirebaseConfigured) {
 }
 
 export { app, db, isFirebaseConfigured };
+

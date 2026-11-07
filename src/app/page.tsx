@@ -1,12 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import {
-  collection,
-  doc,
-  getDocs,
-  setDoc,
-} from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
 import {
   ArrowUpDown,
   Building2,
@@ -30,8 +25,6 @@ import { sortUnits, SORT_OPTIONS } from "@/lib/pricing";
 import type {
   Building,
   FilterState,
-  ReviewerEvaluation,
-  ReviewerKey,
   Unit,
   UnitSortOption,
 } from "@/types/database";
@@ -179,46 +172,6 @@ export default function HomePage() {
     ).length;
   }, [units]);
 
-  const handleSaveEvaluation = async (
-    unitId: string,
-    reviewer: ReviewerKey,
-    evaluation: ReviewerEvaluation
-  ) => {
-    // Optimistically update local UI state
-    setUnits((prev) =>
-      prev.map((unit) => {
-        if (unit.id !== unitId) return unit;
-        return {
-          ...unit,
-          evaluations: {
-            ...unit.evaluations,
-            [reviewer]: evaluation,
-          },
-        };
-      })
-    );
-
-    if (!db) return;
-
-    try {
-      const unitRef = doc(db, "units", unitId);
-      const targetUnit = units.find((u) => u.id === unitId);
-      await setDoc(
-        unitRef,
-        {
-          ...(targetUnit ?? { id: unitId }),
-          evaluations: {
-            ...(targetUnit?.evaluations ?? {}),
-            [reviewer]: evaluation,
-          },
-        },
-        { merge: true }
-      );
-    } catch (error) {
-      console.error("Failed to persist evaluation to Firestore:", error);
-    }
-  };
-
   return (
     <main className="mx-auto max-w-7xl px-6 py-10">
       {/* Header Banner */}
@@ -304,21 +257,16 @@ export default function HomePage() {
         filteredUnitsCount={filteredUnits.length}
       />
 
-      {/* Section 1: Unit Inspector & Dual Review */}
+      {/* Section 1: 2BR Listings Grid */}
       <section className="mb-12">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-xl font-semibold text-white">
               <Layers className="h-5 w-5 text-sky-400" />
-              2BR Unit Inspector &amp; Dual Review ({sortedUnits.length})
+              2BR Available Listings ({sortedUnits.length})
             </h2>
             <p className="text-xs text-slate-400">
-              Rate 1–5 stars, update status, and compare Zach &amp; Ima&apos;s
-              notes side-by-side. Documents keyed as{" "}
-              <code className="text-slate-300">
-                {"{building_slug}_{unit_number}"}
-              </code>
-              .
+              Live unit inventory across Westchester luxury communities with automated price/sq ft and fee estimations.
             </p>
           </div>
 
@@ -380,13 +328,12 @@ export default function HomePage() {
             </p>
           </div>
         ) : (
-          <div className="grid gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
             {sortedUnits.map((unit) => (
               <UnitCard
                 key={unit.id}
                 unit={unit}
                 building={buildingMap.get(unit.building_slug)}
-                onSaveEvaluation={handleSaveEvaluation}
               />
             ))}
           </div>

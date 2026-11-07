@@ -10,6 +10,7 @@ import {
   Timer,
   TrainFront,
 } from "lucide-react";
+import { getMunicipalityTheme } from "@/lib/colors";
 import type { Building, MetroNorthLine, ScraperEngine } from "@/types/database";
 
 const LINE_BADGE_STYLES: Record<MetroNorthLine, string> = {
@@ -39,18 +40,36 @@ export function BuildingCard({
   isSelected,
   onSelectBuilding,
 }: BuildingCardProps) {
+  const theme = getMunicipalityTheme(building.city);
+
   return (
     <article
       className={`flex flex-col justify-between rounded-xl border p-5 transition ${
         isSelected
           ? "border-sky-500/70 bg-slate-900 shadow-lg shadow-sky-950/40"
-          : "border-slate-800 bg-slate-900/60 hover:border-slate-700 hover:bg-slate-900"
+          : `${theme.borderSubtle} bg-slate-900/60 hover:${theme.border} hover:bg-slate-900`
       }`}
     >
       <div>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-lg font-semibold text-white">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${theme.badge}`}
+              >
+                <MapPin className="h-3 w-3" />
+                {building.city}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium uppercase ${
+                  ENGINE_BADGE_STYLES[building.scraper_engine]
+                }`}
+              >
+                <Cpu className="h-3 w-3" />
+                {building.scraper_engine}
+              </span>
+            </div>
+            <h3 className="mt-2 text-lg font-semibold text-white">
               {building.name}
             </h3>
             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
@@ -58,14 +77,6 @@ export function BuildingCard({
               {building.address}
             </p>
           </div>
-          <span
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium uppercase ${
-              ENGINE_BADGE_STYLES[building.scraper_engine]
-            }`}
-          >
-            <Cpu className="h-3 w-3" />
-            {building.scraper_engine}
-          </span>
         </div>
 
         {/* Transit, Walk Time, Peak GCT Commute & 2-Cat Badges */}

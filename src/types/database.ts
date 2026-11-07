@@ -4,7 +4,9 @@ export type WestchesterCity =
   | "Yonkers"
   | "Mount Vernon"
   | "Mamaroneck"
-  | "Harrison";
+  | "Harrison"
+  | "Port Chester"
+  | "Pelham";
 
 export type MetroNorthLine =
   | "New Haven Line"

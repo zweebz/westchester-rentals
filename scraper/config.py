@@ -22,6 +22,8 @@ WestchesterCity = Literal[
     "Mount Vernon",
     "Mamaroneck",
     "Harrison",
+    "Port Chester",
+    "Pelham",
 ]
 MetroNorthLine = Literal["New Haven Line", "Harlem Line", "Hudson Line"]
 

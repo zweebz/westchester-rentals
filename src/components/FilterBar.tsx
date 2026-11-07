@@ -9,6 +9,7 @@ import {
   RotateCcw,
   TrainFront,
 } from "lucide-react";
+import { getMunicipalityTheme } from "@/lib/colors";
 import { SORT_OPTIONS } from "@/lib/pricing";
 import type {
   FilterState,
@@ -21,9 +22,11 @@ const ALL_CITIES: WestchesterCity[] = [
   "New Rochelle",
   "White Plains",
   "Yonkers",
+  "Port Chester",
   "Mount Vernon",
   "Mamaroneck",
   "Harrison",
+  "Pelham",
 ];
 
 const METRO_NORTH_LINES: Array<MetroNorthLine | "ALL"> = [
@@ -136,6 +139,7 @@ export function FilterBar({
           <div className="flex flex-wrap gap-2">
             {ALL_CITIES.map((city) => {
               const active = filters.cities.includes(city);
+              const theme = getMunicipalityTheme(city);
               return (
                 <button
                   key={city}
@@ -143,7 +147,7 @@ export function FilterBar({
                   onClick={() => toggleCity(city)}
                   className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                     active
-                      ? "border-sky-500/60 bg-sky-500/20 text-sky-200 shadow-sm"
+                      ? theme.filterActive
                       : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
                   }`}
                 >

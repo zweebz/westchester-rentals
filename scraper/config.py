@@ -213,4 +213,18 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         parking_monthly_fee=200.0,
         amenity_fee_annual=550.0,
     ),
+    "the-leaf-new-rochelle": BuildingTarget(
+        name="The Leaf",
+        slug="the-leaf-new-rochelle",
+        city="New Rochelle",
+        address="33 LeCount Pl, New Rochelle, NY 10801",
+        station="New Rochelle",
+        line="New Haven Line",
+        walk_time_minutes=4,
+        peak_commute_minutes=33,
+        website_url="https://theleafnewrochelle.com/floorplans/",
+        scraper_engine="realpage",
+        parking_monthly_fee=250.0,
+        amenity_fee_annual=1260.0,
+    ),
 }

@@ -152,6 +152,21 @@ export const SEED_BUILDINGS: Building[] = [
     website_url: "https://www.themasonmamaroneck.com/",
     scraper_engine: "realpage",
   },
+  {
+    name: "The Leaf",
+    slug: "the-leaf-new-rochelle",
+    city: "New Rochelle",
+    address: "33 LeCount Pl, New Rochelle, NY 10801",
+    station: "New Rochelle",
+    line: "New Haven Line",
+    walk_time_minutes: 4,
+    peak_commute_minutes: 33,
+    pet_policy: "Cats allowed (up to 2 cats)",
+    parking_monthly_fee: 250,
+    amenity_fee_annual: 1260,
+    website_url: "https://theleafnewrochelle.com/floorplans/",
+    scraper_engine: "realpage",
+  },
 ];
 
 export const SEED_UNITS: Unit[] = [

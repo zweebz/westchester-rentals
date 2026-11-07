@@ -4,6 +4,7 @@ RealPage scraper engine (`RealPageEngine`) for Westchester Rentals.
 Targets RealPage-backed luxury buildings:
 - The Millennia (`the-millennia`)
 - The Mason Mamaroneck (`the-mason-mamaroneck`)
+- The Leaf (`the-leaf-new-rochelle`)
 """
 
 from __future__ import annotations

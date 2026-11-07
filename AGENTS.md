@@ -37,7 +37,7 @@ westchester-rentals/
 │   │   ├── DualEvaluationWidget.tsx # Zach & Ima 1-5 rating, status, notes & Mutual Shortlist
 │   │   └── UnitCard.tsx             # Pricing, concession notes, April badge & embedded review UI
 │   ├── data/
-│   │   └── seed-buildings.ts        # 10 target luxury buildings schema and transit specs
+│   │   └── seed-buildings.ts        # 11 target luxury buildings schema and transit specs
 │   ├── lib/
 │   │   └── firebase.ts              # Client-side typed Firebase/Firestore initialization
 │   ├── scripts/
@@ -46,7 +46,7 @@ westchester-rentals/
 │       └── database.ts              # TypeScript models (Building, Unit, DualEvaluation)
 └── scraper/
     ├── requirements.txt             # Python dependencies (httpx, playwright, bs4, firebase-admin)
-    ├── config.py                    # Registry of 10 target buildings, live URLs, and engines
+    ├── config.py                    # Registry of 11 target buildings, live URLs, and engines
     ├── notifier.py                  # Dual-recipient HTML email dispatcher via smtplib STARTTLS
     ├── runner.py                    # Orchestrator, Firestore diff engine, CLI entrypoint
     ├── serviceAccountKey.json       # Firebase Admin service account key (gitignored)
@@ -106,13 +106,14 @@ Configured in GitHub repository secrets for the 6-hour automated scraper cron (`
 
 ## 4. Phase 3 Scraper Engine & SightMap Architecture
 
-The scraper pipeline orchestrates 10 luxury properties across Westchester County via specialized engines subclassed from `BaseScraperEngine` (`scraper/engines/__init__.py`).
+The scraper pipeline orchestrates 11 luxury properties across Westchester County via specialized engines subclassed from `BaseScraperEngine` (`scraper/engines/__init__.py`).
 
 ### Target Building & Engine Registry
 | Building Slug | Property Name | City | Engine Type | Transit & Line | Walk / Express GCT |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `360-huguenot` | 360 Huguenot | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 5m walk / 33m GCT |
 | `stella-new-rochelle` | Stella | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
+| `the-leaf-new-rochelle` | The Leaf | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
 | `3thirty3` | 3THIRTY3 | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 6m walk / 33m GCT |
 | `the-millennia` | The Millennia | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 7m walk / 33m GCT |
 | `two-clinton-park` | Two Clinton Park | New Rochelle | `BozzutoEngine` | New Rochelle (New Haven) | 6m walk / 33m GCT |

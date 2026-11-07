@@ -1,29 +1,41 @@
 """
-Webhook Alert Dispatcher (`scraper/notifier.py`) for Westchester Rentals.
+Alert Dispatcher (`scraper/notifier.py`) for Westchester Rentals.
 
-Supports Discord (`DISCORD_WEBHOOK_URL`) and Telegram (`TELEGRAM_BOT_TOKEN` +
-`TELEGRAM_CHAT_ID`) notifications for `IS_NEW` and `PRICE_DROP` 2BR unit events,
-highlighting units inside Zachary & Ima's April 15 - April 30, 2027 move-in window.
+Supports rich HTML email dispatches (via smtplib and STARTTLS on port 587)
+to Zachary (zachary.zweibel@gmail.com) and Ima (iottoduring@gmail.com),
+as well as Discord and Telegram webhooks for `IS_NEW` and `PRICE_DROP` 2BR unit events,
+highlighting units inside the April 15 - April 30, 2027 target move-in window.
 """
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import date
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 import logging
 import os
+import smtplib
+import time
 from typing import Any, Dict, List, Literal, Optional
 
+from dotenv import load_dotenv
 import httpx
 
-from scraper.config import BuildingTarget
+from scraper.config import TARGET_BUILDINGS, BuildingTarget
 from scraper.engines import ScrapedUnitPayload
+
+# Ensure environment variables from .env.local and .env are loaded for CLI runs
+load_dotenv(".env.local")
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
 DiffEventType = Literal["IS_NEW", "PRICE_DROP", "TARGET_WINDOW_MATCH"]
 
 WEBHOOK_PACING_DELAY_SECONDS: float = 0.5
+EMAIL_PACING_DELAY_SECONDS: float = 0.5
 
 
 @dataclass
@@ -40,6 +52,493 @@ class UnitDiffEvent:
     def should_notify(self) -> bool:
         """Alerts are triggered for `IS_NEW` or `PRICE_DROP` events."""
         return "IS_NEW" in self.events or "PRICE_DROP" in self.events
+
+
+class EmailNotifier:
+    """
+    Dispatches rich, responsive HTML email alert cards to Zachary & Ima via
+    standard library `smtplib` and `STARTTLS` on port 587 with a 0.5-second pacing delay.
+    """
+
+    def __init__(
+        self,
+        smtp_host: Optional[str] = None,
+        smtp_port: Optional[int] = None,
+        smtp_user: Optional[str] = None,
+        smtp_pass: Optional[str] = None,
+        alert_recipients: Optional[List[str]] = None,
+        pacing_delay_seconds: float = EMAIL_PACING_DELAY_SECONDS,
+    ) -> None:
+        self.smtp_host = (
+            smtp_host
+            if smtp_host is not None
+            else os.environ.get("SMTP_HOST", "smtp.gmail.com").strip()
+        )
+        raw_port = smtp_port if smtp_port is not None else os.environ.get("SMTP_PORT", "587")
+        try:
+            self.smtp_port = int(raw_port)
+        except (ValueError, TypeError):
+            self.smtp_port = 587
+
+        self.smtp_user = (
+            smtp_user
+            if smtp_user is not None
+            else os.environ.get("SMTP_USER", "zachary.zweibel@gmail.com").strip()
+        )
+        # Strictly read from os.environ without any hardcoded plaintext password fallback
+        self.smtp_pass = (
+            smtp_pass
+            if smtp_pass is not None
+            else os.environ.get("SMTP_PASS", "").strip()
+        )
+
+        if alert_recipients is not None:
+            self.alert_recipients = alert_recipients
+        else:
+            raw_recipients = os.environ.get(
+                "ALERT_RECIPIENTS",
+                "zachary.zweibel@gmail.com,iottoduring@gmail.com",
+            )
+            self.alert_recipients = [
+                r.strip() for r in raw_recipients.split(",") if r.strip()
+            ]
+
+        self.pacing_delay_seconds = pacing_delay_seconds
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(
+            self.smtp_host
+            and self.smtp_port
+            and self.smtp_user
+            and self.smtp_pass
+            and self.alert_recipients
+        )
+
+    def build_subject(self, event: UnitDiffEvent) -> str:
+        """
+        Build the email subject line based on target window match, price drop, or new listing.
+        """
+        building = event.building
+        unit = event.unit
+
+        rent_str = (
+            f"${unit.rent_monthly:,.0f}" if unit.rent_monthly else "Call for Rent"
+        )
+
+        if event.in_target_april_window or "TARGET_WINDOW_MATCH" in event.events:
+            return (
+                f"🎯 [Target Window Match] {building.name} Unit {unit.unit_number} - "
+                f"{unit.layout} ({rent_str})"
+            )
+        elif "PRICE_DROP" in event.events:
+            return (
+                f"📉 [Price Drop] {building.name} Unit {unit.unit_number} - {rent_str}"
+            )
+        else:
+            return (
+                f"🏠 [New 2BR Unit] {building.name} Unit {unit.unit_number} - {rent_str}"
+            )
+
+    def build_plain_text(self, event: UnitDiffEvent) -> str:
+        """Construct plain-text fallback representation of the apartment alert."""
+        b = event.building
+        u = event.unit
+
+        rent_str = f"${u.rent_monthly:,.0f}/mo" if u.rent_monthly else "Call for Rent"
+        if "PRICE_DROP" in event.events and event.previous_rent and u.rent_monthly:
+            delta = event.previous_rent - u.rent_monthly
+            rent_str += f" (was ${event.previous_rent:,.0f}/mo, -${delta:,.0f})"
+
+        net_str = f"${u.net_effective_rent:,.0f}/mo" if u.net_effective_rent else "N/A"
+        sqft_str = f"{u.sqft:,} sq ft" if u.sqft else "N/A"
+        avail_str = (
+            u.available_date.strftime("%B %d, %Y")
+            if u.available_date
+            else "Available Now / Flexible"
+        )
+
+        lines = [
+            "=" * 60,
+            f"WESTCHESTER 2BR APARTMENT ALERT: {b.name} Unit #{u.unit_number}",
+            "=" * 60,
+        ]
+
+        if event.in_target_april_window or "TARGET_WINDOW_MATCH" in event.events:
+            lines.extend(
+                [
+                    "🎯 TARGET MOVE-IN WINDOW MATCH: APRIL 15 – 30, 2027",
+                    "-" * 60,
+                ]
+            )
+
+        lines.extend(
+            [
+                f"Property:         {b.name} ({b.city})",
+                f"Address:          {b.address}",
+                f"Unit:             #{u.unit_number}",
+                f"Layout:           {u.layout}"
+                + (f" ({u.floorplan_name})" if u.floorplan_name else ""),
+                f"Square Footage:   {sqft_str}",
+                f"Monthly Rent:     {rent_str}",
+                f"Net Effective:    {net_str}",
+                f"Concessions:      {u.concession_notes or 'None listed'}",
+                f"Available Date:   {avail_str}",
+                f"Pet Policy:       {b.pet_policy}",
+                "",
+                "TRANSIT & COMMUTE (METRO-NORTH):",
+                f"  Station:        {b.station} ({b.line})",
+                f"  Walk to Train:  {b.walk_time_minutes} min walk",
+                f"  Express to GCT: {b.peak_commute_minutes} min to Grand Central Terminal",
+                "",
+                f"Apply / View Unit: {u.direct_url}",
+                "=" * 60,
+            ]
+        )
+        return "\n".join(lines)
+
+    def build_html(self, event: UnitDiffEvent) -> str:
+        """
+        Construct a responsive, luxury-styled HTML email card with inline CSS.
+        """
+        b = event.building
+        u = event.unit
+
+        rent_str = f"${u.rent_monthly:,.0f} <span style=\"font-size: 15px; color: #64748b; font-weight: normal;\">/ month</span>" if u.rent_monthly else "Call for Rent"
+        price_drop_badge = ""
+        if "PRICE_DROP" in event.events and event.previous_rent and u.rent_monthly:
+            delta = event.previous_rent - u.rent_monthly
+            price_drop_badge = f"""
+            <div style="display: inline-block; background-color: #fef2f2; border: 1px solid #fecaca; color: #dc2626; padding: 4px 10px; border-radius: 6px; font-size: 13px; font-weight: 600; margin-top: 6px;">
+              📉 Price Drop: was ${event.previous_rent:,.0f}/mo (-${delta:,.0f})
+            </div>
+            """
+
+        net_str = f"${u.net_effective_rent:,.0f} / mo" if u.net_effective_rent else "N/A"
+        sqft_str = f"{u.sqft:,} sq ft" if u.sqft else "N/A"
+        avail_str = (
+            u.available_date.strftime("%B %d, %Y")
+            if u.available_date
+            else "Available Now / Flexible"
+        )
+        concessions_str = u.concession_notes or "None listed"
+
+        is_target_window = (
+            event.in_target_april_window or "TARGET_WINDOW_MATCH" in event.events
+        )
+
+        target_banner_html = ""
+        if is_target_window:
+            target_banner_html = """
+            <div style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); color: #ffffff; padding: 14px 20px; text-align: center; font-weight: bold; font-size: 14px; letter-spacing: 0.5px; text-transform: uppercase;">
+              🎯 Target Move-In Window Match: April 15 – 30, 2027
+            </div>
+            """
+
+        status_badge_html = ""
+        if is_target_window:
+            status_badge_html = """
+            <span style="background-color: #d1fae5; color: #065f46; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.5px; border: 1px solid #a7f3d0;">
+              Target Window Match
+            </span>
+            """
+        elif "PRICE_DROP" in event.events:
+            status_badge_html = """
+            <span style="background-color: #fee2e2; color: #991b1b; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.5px; border: 1px solid #fecaca;">
+              Price Drop
+            </span>
+            """
+        else:
+            status_badge_html = """
+            <span style="background-color: #e0e7ff; color: #3730a3; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.5px; border: 1px solid #c7d2fe;">
+              New 2BR Listing
+            </span>
+            """
+
+        html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{b.name} Unit #{u.unit_number}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9; padding: 24px 12px;">
+    <tr>
+      <td align="center">
+        <!-- Main Card Container -->
+        <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 620px; background-color: #ffffff; border-radius: 14px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);">
+          
+          {target_banner_html}
+
+          <!-- Header -->
+          <tr>
+            <td style="padding: 24px 28px 16px 28px; border-bottom: 1px solid #f1f5f9;">
+              <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td>
+                    {status_badge_html}
+                    <h1 style="margin: 12px 0 4px 0; font-size: 24px; font-weight: 800; color: #0f172a; line-height: 1.25;">
+                      {b.name} &bull; Unit #{u.unit_number}
+                    </h1>
+                    <p style="margin: 0; font-size: 14px; color: #64748b;">
+                      📍 {b.address} ({b.city}, NY)
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Rent & Core Metrics Banner -->
+          <tr>
+            <td style="padding: 20px 28px; background-color: #f8fafc; border-bottom: 1px solid #f1f5f9;">
+              <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td>
+                    <div style="font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; font-weight: 600;">Monthly Rent</div>
+                    <div style="font-size: 28px; font-weight: 800; color: #0f172a; margin-top: 2px;">
+                      {rent_str}
+                    </div>
+                    {price_drop_badge}
+                  </td>
+                  <td align="right" style="vertical-align: top;">
+                    <div style="font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; font-weight: 600;">Availability</div>
+                    <div style="font-size: 15px; font-weight: 700; color: {'#059669' if is_target_window else '#0f172a'}; margin-top: 4px;">
+                      📅 {avail_str}
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Unit Specs Section -->
+          <tr>
+            <td style="padding: 24px 28px 16px 28px;">
+              <h2 style="margin: 0 0 14px 0; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #475569;">
+                Unit Specifications
+              </h2>
+              <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 14px;">
+                <tr>
+                  <td width="50%" style="padding-bottom: 10px; color: #64748b;">Layout:</td>
+                  <td width="50%" style="padding-bottom: 10px; font-weight: 600; color: #0f172a; text-align: right;">
+                    {u.layout}{f" ({u.floorplan_name})" if u.floorplan_name else ""}
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-bottom: 10px; color: #64748b;">Square Footage:</td>
+                  <td style="padding-bottom: 10px; font-weight: 600; color: #0f172a; text-align: right;">{sqft_str}</td>
+                </tr>
+                <tr>
+                  <td style="padding-bottom: 10px; color: #64748b;">Net Effective Rent:</td>
+                  <td style="padding-bottom: 10px; font-weight: 600; color: #0f172a; text-align: right;">{net_str}</td>
+                </tr>
+                <tr>
+                  <td style="padding-bottom: 10px; color: #64748b;">Concessions / Specials:</td>
+                  <td style="padding-bottom: 10px; font-weight: 600; color: #0f172a; text-align: right;">{concessions_str}</td>
+                </tr>
+                <tr>
+                  <td style="padding-bottom: 10px; color: #64748b;">Pet Policy:</td>
+                  <td style="padding-bottom: 10px; font-weight: 600; color: #0f172a; text-align: right;">🐾 {b.pet_policy}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Transit & Metro-North Commute -->
+          <tr>
+            <td style="padding: 0 28px 24px 28px;">
+              <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px 20px;">
+                <h3 style="margin: 0 0 10px 0; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #1e293b;">
+                  🚆 Metro-North Commute to Grand Central
+                </h3>
+                <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 14px;">
+                  <tr>
+                    <td style="color: #64748b; padding-bottom: 6px;">Station & Line:</td>
+                    <td style="font-weight: 600; color: #0f172a; text-align: right; padding-bottom: 6px;">
+                      {b.station} ({b.line})
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="color: #64748b; padding-bottom: 6px;">Station Walk Time:</td>
+                    <td style="font-weight: 600; color: #0f172a; text-align: right; padding-bottom: 6px;">
+                      🚶 {b.walk_time_minutes} min walk
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="color: #64748b;">Peak Express to GCT:</td>
+                    <td style="font-weight: 700; color: #0f172a; text-align: right;">
+                      ⏱️ {b.peak_commute_minutes} min travel time
+                    </td>
+                  </tr>
+                </table>
+              </div>
+            </td>
+          </tr>
+
+          <!-- CTA Button -->
+          <tr>
+            <td align="center" style="padding: 0 28px 32px 28px;">
+              <table role="presentation" border="0" cellspacing="0" cellpadding="0" style="margin: 0 auto;">
+                <tr>
+                  <td align="center" style="border-radius: 8px; background-color: #0f172a;">
+                    <a href="{u.direct_url}" target="_blank" style="display: inline-block; padding: 14px 32px; font-size: 15px; font-weight: 700; color: #ffffff; text-decoration: none; border-radius: 8px; letter-spacing: 0.3px;">
+                      View Floor Plan &amp; Apply Directly &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color: #f8fafc; border-top: 1px solid #f1f5f9; padding: 16px 28px; text-align: center; font-size: 12px; color: #94a3b8;">
+              Westchester Luxury Rentals Tracker &bull; Dual-Reviewer Alert for Zachary &amp; Ima
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+        return html
+
+    def build_mime_message(
+        self,
+        event: UnitDiffEvent,
+        recipient: str,
+    ) -> MIMEMultipart:
+        """Construct the MIME multipart/alternative email message for a recipient."""
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = self.build_subject(event)
+        msg["From"] = f"Westchester Rentals Tracker <{self.smtp_user}>"
+        msg["To"] = recipient
+
+        part_plain = MIMEText(self.build_plain_text(event), "plain", "utf-8")
+        part_html = MIMEText(self.build_html(event), "html", "utf-8")
+
+        msg.attach(part_plain)
+        msg.attach(part_html)
+        return msg
+
+    def send_single_email_sync(
+        self,
+        event: UnitDiffEvent,
+        recipient: str,
+    ) -> bool:
+        """
+        Synchronously connect via SMTP + STARTTLS on port 587 and dispatch a single message.
+        """
+        if not self.is_configured:
+            logger.warning(
+                "Cannot send email to %s: SMTP credentials are not fully configured "
+                "(host=%s, user=%s, pass_set=%s).",
+                recipient,
+                self.smtp_host,
+                self.smtp_user,
+                bool(self.smtp_pass),
+            )
+            return False
+
+        msg = self.build_mime_message(event, recipient)
+        try:
+            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=20) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(self.smtp_user, self.smtp_pass)
+                server.send_message(msg, from_addr=self.smtp_user, to_addrs=[recipient])
+            logger.info("Successfully dispatched email alert to %s", recipient)
+            return True
+        except Exception as exc:
+            logger.error("Failed to send email to %s via SMTP: %s", recipient, exc)
+            return False
+
+    async def dispatch_event(
+        self,
+        event: UnitDiffEvent,
+        dry_run: bool = False,
+    ) -> int:
+        """
+        Dispatch a single UnitDiffEvent to all configured ALERT_RECIPIENTS with
+        a 0.5-second pacing delay between messages.
+        """
+        if not event.should_notify:
+            return 0
+
+        recipients = self.alert_recipients
+        if not recipients:
+            logger.warning("No ALERT_RECIPIENTS configured; skipping email dispatch.")
+            return 0
+
+        if dry_run:
+            subject = self.build_subject(event)
+            logger.info(
+                "[DRY-RUN] Would send email alert %r to %d recipient(s): %s",
+                subject,
+                len(recipients),
+                ", ".join(recipients),
+            )
+            return len(recipients)
+
+        if not self.is_configured:
+            logger.warning(
+                "SMTP credentials not fully configured; skipping email alert for %s Unit %s",
+                event.building.name,
+                event.unit.unit_number,
+            )
+            return 0
+
+        sent_count = 0
+        for idx, recipient in enumerate(recipients):
+            if idx > 0 and self.pacing_delay_seconds > 0:
+                await asyncio.sleep(self.pacing_delay_seconds)
+
+            success = await asyncio.to_thread(
+                self.send_single_email_sync, event, recipient
+            )
+            if success:
+                sent_count += 1
+
+        return sent_count
+
+    async def dispatch_events(
+        self,
+        events: List[UnitDiffEvent],
+        dry_run: bool = False,
+    ) -> int:
+        """
+        Iterate over actionable unit diff events and dispatch styled HTML email
+        alerts to all recipients with 0.5-second pacing.
+        """
+        actionable = [ev for ev in events if ev.should_notify]
+        if not actionable:
+            return 0
+
+        if dry_run:
+            total_would_send = len(actionable) * len(self.alert_recipients)
+            logger.info(
+                "[DRY-RUN] Would dispatch %d email alert(s) across %d diff event(s) to %s",
+                total_would_send,
+                len(actionable),
+                ", ".join(self.alert_recipients),
+            )
+            return total_would_send
+
+        total_dispatched = 0
+        for idx, event in enumerate(actionable):
+            if idx > 0 and self.pacing_delay_seconds > 0:
+                await asyncio.sleep(self.pacing_delay_seconds)
+
+            sent = await self.dispatch_event(event, dry_run=False)
+            total_dispatched += sent
+
+        return total_dispatched
 
 
 class WebhookNotifier:
@@ -323,3 +822,65 @@ class WebhookNotifier:
 
         return dispatched
 
+
+def send_test_email(to_email: Optional[str] = None) -> bool:
+    """
+    Standalone helper function that dispatches a sample 2BR target-match card
+    for 360 Huguenot to test SMTP authentication and responsive HTML layout.
+
+    Usage:
+        python -c "from scraper.notifier import send_test_email; send_test_email()"
+    """
+    building = TARGET_BUILDINGS.get("360-huguenot")
+    if building is None:
+        raise ValueError("360-huguenot building configuration not found.")
+
+    sample_unit = ScrapedUnitPayload(
+        unit_number="1402",
+        layout="2BR / 2BA",
+        bedrooms=2,
+        bathrooms=2.0,
+        sqft=1125,
+        rent_monthly=4250.0,
+        gross_rent=4250.0,
+        net_effective_rent=3923.0,
+        concession_notes="1 Month Free on a 13-Month Lease (April 2027 Move-In Special)",
+        available_date=date(2027, 4, 18),
+        floorplan_name="B2 - Sound View",
+        direct_url="https://www.360huguenot.com/floorplans/b2-unit-1402",
+        is_active=True,
+    )
+
+    sample_event = UnitDiffEvent(
+        building=building,
+        unit=sample_unit,
+        events=["IS_NEW", "TARGET_WINDOW_MATCH"],
+        previous_rent=None,
+        in_target_april_window=True,
+    )
+
+    notifier = EmailNotifier()
+    recipients = [to_email] if to_email else notifier.alert_recipients
+
+    if not recipients:
+        logger.error("No recipient specified and ALERT_RECIPIENTS is empty.")
+        return False
+
+    logger.info(
+        "Dispatching test HTML email for %s Unit %s to %s via %s:%s",
+        building.name,
+        sample_unit.unit_number,
+        recipients,
+        notifier.smtp_host,
+        notifier.smtp_port,
+    )
+
+    success_all = True
+    for idx, recipient in enumerate(recipients):
+        if idx > 0:
+            time.sleep(notifier.pacing_delay_seconds)
+        success = notifier.send_single_email_sync(sample_event, recipient)
+        if not success:
+            success_all = False
+
+    return success_all

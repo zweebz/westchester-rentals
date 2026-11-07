@@ -18,6 +18,10 @@ from typing import Any, Dict, List, Optional, Set
 
 from dotenv import load_dotenv
 
+# Ensure environment variables from .env.local and .env are loaded for CLI runs
+load_dotenv(".env.local")
+load_dotenv()
+
 from scraper.config import BuildingTarget, SEARCH_CRITERIA, TARGET_BUILDINGS
 from scraper.engines import (
     BaseScraperEngine,
@@ -25,7 +29,12 @@ from scraper.engines import (
     get_engine_for_building,
     get_firestore_client,
 )
-from scraper.notifier import DiffEventType, UnitDiffEvent, WebhookNotifier
+from scraper.notifier import (
+    DiffEventType,
+    EmailNotifier,
+    UnitDiffEvent,
+    WebhookNotifier,
+)
 
 logger = logging.getLogger("scraper.runner")
 
@@ -207,8 +216,13 @@ async def run_all_scrapers(
             )
             building_errors[building.slug] = str(exc)
 
-    notifier = WebhookNotifier()
-    dispatched_alerts = await notifier.dispatch_events(
+    webhook_notifier = WebhookNotifier()
+    dispatched_webhooks = await webhook_notifier.dispatch_events(
+        all_diff_events, dry_run=dry_run
+    )
+
+    email_notifier = EmailNotifier()
+    dispatched_emails = await email_notifier.dispatch_events(
         all_diff_events, dry_run=dry_run
     )
 
@@ -217,6 +231,8 @@ async def run_all_scrapers(
         all_diff_events=all_diff_events,
         building_errors=building_errors,
         dry_run=dry_run,
+        webhook_alerts=dispatched_webhooks,
+        email_alerts=dispatched_emails,
     )
 
     return {
@@ -225,7 +241,8 @@ async def run_all_scrapers(
         "buildings_failed": len(building_errors),
         "total_2br_units": len(all_scraped_units),
         "diff_events": len(all_diff_events),
-        "alerts_dispatched": dispatched_alerts,
+        "alerts_dispatched": dispatched_webhooks,
+        "email_alerts_dispatched": dispatched_emails,
         "errors": building_errors,
     }
 
@@ -235,6 +252,8 @@ def _print_run_summary(
     all_diff_events: List[UnitDiffEvent],
     building_errors: Dict[str, str],
     dry_run: bool,
+    webhook_alerts: int = 0,
+    email_alerts: int = 0,
 ) -> None:
     """Log a formatted table of scraped 2BR units and detected diff events."""
     mode_label = "DRY-RUN" if dry_run else "PRODUCTION"
@@ -272,6 +291,8 @@ def _print_run_summary(
     print(
         f"Total 2BR Units: {len(all_scraped_units)} | "
         f"April 15-30, 2027 Target Window Matches: {target_matches} | "
+        f"Webhook Alerts: {webhook_alerts} | "
+        f"Email Alerts: {email_alerts} | "
         f"Building Errors: {len(building_errors)}\n"
     )
 
@@ -295,6 +316,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    load_dotenv(".env.local")
     load_dotenv()
     logging.basicConfig(
         level=logging.INFO,

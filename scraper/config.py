@@ -5,7 +5,7 @@ Defines the search criteria for Zachary & Ima's apartment hunt:
 - Layouts: ['2 Bedroom', '2BR']
 - Target move-in window: April 2027 (specifically April 15 - April 30, 2027)
 - Pet filter: Cat-friendly (2 cats allowed)
-- Target luxury properties across Westchester County
+- Target luxury properties across Westchester County (persisted in Google Cloud Firestore)
 """
 
 from __future__ import annotations
@@ -59,9 +59,10 @@ class BuildingTarget:
     slug: str
     city: WestchesterCity
     address: str
-    metro_north_station: str
-    metro_north_line: MetroNorthLine
+    station: str
+    line: MetroNorthLine
     walk_time_minutes: int
+    peak_commute_minutes: int
     website_url: str
     scraper_engine: ScraperEngineType
     pet_policy: str = "Cats allowed (up to 2 cats)"
@@ -77,9 +78,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="360-huguenot",
         city="New Rochelle",
         address="360 Huguenot St, New Rochelle, NY 10801",
-        metro_north_station="New Rochelle",
-        metro_north_line="New Haven Line",
+        station="New Rochelle",
+        line="New Haven Line",
         walk_time_minutes=5,
+        peak_commute_minutes=33,
         website_url="https://www.360huguenot.com/",
         scraper_engine="rentcafe",
         parking_monthly_fee=250.0,
@@ -90,9 +92,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="the-millennia",
         city="New Rochelle",
         address="20 Burling Ln, New Rochelle, NY 10801",
-        metro_north_station="New Rochelle",
-        metro_north_line="New Haven Line",
+        station="New Rochelle",
+        line="New Haven Line",
         walk_time_minutes=7,
+        peak_commute_minutes=33,
         website_url="https://www.millennianr.com/details",
         scraper_engine="realpage",
         parking_monthly_fee=225.0,
@@ -103,9 +106,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="stella-new-rochelle",
         city="New Rochelle",
         address="10 LeCount Pl, New Rochelle, NY 10801",
-        metro_north_station="New Rochelle",
-        metro_north_line="New Haven Line",
+        station="New Rochelle",
+        line="New Haven Line",
         walk_time_minutes=4,
+        peak_commute_minutes=33,
         website_url="https://www.stellanewrochelle.com/",
         scraper_engine="rentcafe",
         parking_monthly_fee=275.0,
@@ -116,9 +120,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="3thirty3",
         city="New Rochelle",
         address="333 Huguenot St, New Rochelle, NY 10801",
-        metro_north_station="New Rochelle",
-        metro_north_line="New Haven Line",
+        station="New Rochelle",
+        line="New Haven Line",
         walk_time_minutes=6,
+        peak_commute_minutes=33,
         website_url="https://www.3thirty3nr.com/",
         scraper_engine="rentcafe",
         parking_monthly_fee=250.0,
@@ -129,9 +134,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="two-clinton-park",
         city="New Rochelle",
         address="28 South Division St, New Rochelle, NY 10801",
-        metro_north_station="New Rochelle",
-        metro_north_line="New Haven Line",
+        station="New Rochelle",
+        line="New Haven Line",
         walk_time_minutes=6,
+        peak_commute_minutes=33,
         website_url="https://www.clintonparknr.com/",
         scraper_engine="bozzuto",
         parking_monthly_fee=275.0,
@@ -142,9 +148,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="the-continuum",
         city="White Plains",
         address="55 Bank St, White Plains, NY 10606",
-        metro_north_station="White Plains",
-        metro_north_line="Harlem Line",
+        station="White Plains",
+        line="Harlem Line",
         walk_time_minutes=3,
+        peak_commute_minutes=35,
         website_url="https://www.thecontinuumwp.com/",
         scraper_engine="rentcafe",
         parking_monthly_fee=260.0,
@@ -155,9 +162,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="25-north-lex",
         city="White Plains",
         address="25 N Lexington Ave, White Plains, NY 10601",
-        metro_north_station="White Plains",
-        metro_north_line="Harlem Line",
+        station="White Plains",
+        line="Harlem Line",
         walk_time_minutes=2,
+        peak_commute_minutes=35,
         website_url="https://www.25northlex.com/",
         scraper_engine="custom",
         parking_monthly_fee=275.0,
@@ -168,9 +176,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="sawyer-place",
         city="Yonkers",
         address="45 Main St, Yonkers, NY 10701",
-        metro_north_station="Yonkers",
-        metro_north_line="Hudson Line",
+        station="Yonkers",
+        line="Hudson Line",
         walk_time_minutes=5,
+        peak_commute_minutes=31,
         website_url="https://www.livesawyerplace.com/",
         scraper_engine="rentcafe",
         parking_monthly_fee=200.0,
@@ -181,9 +190,10 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="avalon-harrison",
         city="Harrison",
         address="77 Halstead Ave, Harrison, NY 10528",
-        metro_north_station="Harrison",
-        metro_north_line="New Haven Line",
+        station="Harrison",
+        line="New Haven Line",
         walk_time_minutes=1,
+        peak_commute_minutes=40,
         website_url="https://www.avaloncommunities.com/new-york/harrison-apartments/avalon-harrison/",
         scraper_engine="avalon",
         parking_monthly_fee=175.0,
@@ -194,13 +204,13 @@ TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
         slug="the-mason-mamaroneck",
         city="Mamaroneck",
         address="266 Mamaroneck Ave, Mamaroneck, NY 10543",
-        metro_north_station="Mamaroneck",
-        metro_north_line="New Haven Line",
+        station="Mamaroneck",
+        line="New Haven Line",
         walk_time_minutes=8,
+        peak_commute_minutes=38,
         website_url="https://www.themasonmamaroneck.com/",
         scraper_engine="realpage",
         parking_monthly_fee=200.0,
         amenity_fee_annual=550.0,
     ),
 }
-

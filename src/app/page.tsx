@@ -1,48 +1,244 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  collection,
+  doc,
+  getDocs,
+  setDoc,
+} from "firebase/firestore";
 import {
   Building2,
   Calendar,
   Cat,
-  Clock,
-  Cpu,
-  ExternalLink,
-  MapPin,
-  TrainFront,
+  Database,
+  HeartHandshake,
+  Layers,
   Users,
+  X,
 } from "lucide-react";
-import { SEED_BUILDINGS } from "@/data/seed-buildings";
-import type { MetroNorthLine, ScraperEngine } from "@/types/database";
-
-const LINE_BADGE_STYLES: Record<MetroNorthLine, string> = {
-  "New Haven Line": "bg-red-500/15 text-red-300 border-red-500/30",
-  "Harlem Line": "bg-blue-500/15 text-blue-300 border-blue-500/30",
-  "Hudson Line": "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-};
-
-const ENGINE_BADGE_STYLES: Record<ScraperEngine, string> = {
-  rentcafe: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  realpage: "bg-purple-500/15 text-purple-300 border-purple-500/30",
-  bozzuto: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
-  avalon: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
-  custom: "bg-slate-500/20 text-slate-300 border-slate-500/30",
-};
+import { BuildingGrid } from "@/components/BuildingGrid";
+import { FilterBar } from "@/components/FilterBar";
+import {
+  isWithinAprilTargetWindow,
+  UnitCard,
+} from "@/components/UnitCard";
+import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
+import { db, isFirebaseConfigured } from "@/lib/firebase";
+import type {
+  Building,
+  FilterState,
+  ReviewerEvaluation,
+  ReviewerKey,
+  Unit,
+} from "@/types/database";
 
 export default function HomePage() {
+  const [buildings, setBuildings] = useState<Building[]>(SEED_BUILDINGS);
+  const [units, setUnits] = useState<Unit[]>(SEED_UNITS);
+  const [firestoreStatus, setFirestoreStatus] = useState<
+    "connecting" | "live" | "fallback"
+  >(isFirebaseConfigured ? "connecting" : "fallback");
+
+  const [filters, setFilters] = useState<FilterState>({
+    cities: [],
+    line: "ALL",
+    maxWalkMinutes: 15,
+    aprilWindowOnly: false,
+    mutualShortlistOnly: false,
+    selectedBuildingSlug: null,
+  });
+
+  useEffect(() => {
+    const firestoreDb = db;
+    if (!firestoreDb) {
+      setFirestoreStatus("fallback");
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadFirestoreCollections() {
+      if (!firestoreDb) return;
+      try {
+        const [buildingsSnap, unitsSnap] = await Promise.all([
+          getDocs(collection(firestoreDb, "buildings")),
+          getDocs(collection(firestoreDb, "units")),
+        ]);
+
+        if (cancelled) return;
+
+        if (!buildingsSnap.empty) {
+          const loadedBuildings = buildingsSnap.docs.map(
+            (docSnap) => docSnap.data() as Building
+          );
+          setBuildings(loadedBuildings);
+        }
+
+        if (!unitsSnap.empty) {
+          const loadedUnits = unitsSnap.docs.map((docSnap) => ({
+            ...(docSnap.data() as Unit),
+            id: docSnap.id,
+          }));
+          setUnits(loadedUnits);
+        }
+
+        setFirestoreStatus("live");
+      } catch (err) {
+        console.warn("Using local seed fallback (Firestore fetch error):", err);
+        if (!cancelled) {
+          setFirestoreStatus("fallback");
+        }
+      }
+    }
+
+    loadFirestoreCollections();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const buildingMap = useMemo(() => {
+    const map = new Map<string, Building>();
+    for (const b of buildings) {
+      map.set(b.slug, b);
+    }
+    return map;
+  }, [buildings]);
+
+  const filteredBuildings = useMemo(() => {
+    return buildings.filter((b) => {
+      if (filters.cities.length > 0 && !filters.cities.includes(b.city)) {
+        return false;
+      }
+      if (filters.line !== "ALL" && b.line !== filters.line) {
+        return false;
+      }
+      if (b.walk_time_minutes > filters.maxWalkMinutes) {
+        return false;
+      }
+      return true;
+    });
+  }, [buildings, filters.cities, filters.line, filters.maxWalkMinutes]);
+
+  const filteredBuildingSlugs = useMemo(
+    () => new Set(filteredBuildings.map((b) => b.slug)),
+    [filteredBuildings]
+  );
+
+  const filteredUnits = useMemo(() => {
+    return units.filter((u) => {
+      if (!u.is_active) return false;
+      if (!filteredBuildingSlugs.has(u.building_slug)) return false;
+
+      if (
+        filters.selectedBuildingSlug &&
+        u.building_slug !== filters.selectedBuildingSlug
+      ) {
+        return false;
+      }
+
+      if (
+        filters.aprilWindowOnly &&
+        !isWithinAprilTargetWindow(u.available_date)
+      ) {
+        return false;
+      }
+
+      if (filters.mutualShortlistOnly) {
+        const isMutual =
+          u.evaluations?.zach?.status === "Shortlist" &&
+          u.evaluations?.ima?.status === "Shortlist";
+        if (!isMutual) return false;
+      }
+
+      return true;
+    });
+  }, [
+    units,
+    filteredBuildingSlugs,
+    filters.selectedBuildingSlug,
+    filters.aprilWindowOnly,
+    filters.mutualShortlistOnly,
+  ]);
+
+  const mutualShortlistCount = useMemo(() => {
+    return units.filter(
+      (u) =>
+        u.evaluations?.zach?.status === "Shortlist" &&
+        u.evaluations?.ima?.status === "Shortlist"
+    ).length;
+  }, [units]);
+
+  const handleSaveEvaluation = async (
+    unitId: string,
+    reviewer: ReviewerKey,
+    evaluation: ReviewerEvaluation
+  ) => {
+    // Optimistically update local UI state
+    setUnits((prev) =>
+      prev.map((unit) => {
+        if (unit.id !== unitId) return unit;
+        return {
+          ...unit,
+          evaluations: {
+            ...unit.evaluations,
+            [reviewer]: evaluation,
+          },
+        };
+      })
+    );
+
+    if (!db) return;
+
+    try {
+      const unitRef = doc(db, "units", unitId);
+      const targetUnit = units.find((u) => u.id === unitId);
+      await setDoc(
+        unitRef,
+        {
+          ...(targetUnit ?? { id: unitId }),
+          evaluations: {
+            ...(targetUnit?.evaluations ?? {}),
+            [reviewer]: evaluation,
+          },
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error("Failed to persist evaluation to Firestore:", error);
+    }
+  };
+
   return (
     <main className="mx-auto max-w-7xl px-6 py-10">
       {/* Header Banner */}
-      <header className="mb-10 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 shadow-xl backdrop-blur">
+      <header className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-8 shadow-xl backdrop-blur">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
           <div>
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-              <Building2 className="h-3.5 w-3.5" />
-              Phase 1 Registry Active
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
+                <Database className="h-3.5 w-3.5" />
+                {firestoreStatus === "live"
+                  ? "Cloud Firestore Connected"
+                  : firestoreStatus === "connecting"
+                  ? "Connecting to Firestore..."
+                  : "Firestore Seed Ready"}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-200">
+                <HeartHandshake className="h-3.5 w-3.5 text-rose-400" />
+                {mutualShortlistCount} Mutual Shortlisted
+              </span>
             </div>
+
             <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
               Westchester Luxury 2BR Tracker
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
-              Automated apartment discovery, pricing comparison, and dual-reviewer
-              evaluation hub for Zachary &amp; Ima across Westchester County.
+              Google Cloud Firestore-backed apartment discovery, Grand Central
+              commute analysis, and dual-reviewer evaluation system for Zachary
+              &amp; Ima.
             </p>
           </div>
 
@@ -70,7 +266,7 @@ export default function HomePage() {
             <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <Cat className="h-4 w-4 text-amber-400" />
-                Pet Filter
+                Pet Policy
               </div>
               <p className="mt-1 text-sm font-semibold text-white">
                 2 Cats Allowed
@@ -80,7 +276,7 @@ export default function HomePage() {
             <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <Users className="h-4 w-4 text-emerald-400" />
-                Reviewers
+                Dual Reviewers
               </div>
               <p className="mt-1 text-sm font-semibold text-white">
                 Zach &amp; Ima
@@ -90,99 +286,99 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Building Registry Grid */}
+      {/* Interactive Filter Bar */}
+      <FilterBar
+        filters={filters}
+        onChange={setFilters}
+        totalBuildings={buildings.length}
+        filteredBuildingsCount={filteredBuildings.length}
+        totalUnits={units.length}
+        filteredUnitsCount={filteredUnits.length}
+      />
+
+      {/* Section 1: Unit Inspector & Dual Evaluation System */}
+      <section className="mb-12">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-xl font-semibold text-white">
+              <Layers className="h-5 w-5 text-sky-400" />
+              2BR Unit Inspector &amp; Dual Review ({filteredUnits.length})
+            </h2>
+            <p className="text-xs text-slate-400">
+              Rate 1–5 stars, update status, and compare Zach &amp; Ima&apos;s
+              notes side-by-side. Documents keyed as{" "}
+              <code className="text-slate-300">
+                {"{building_slug}_{unit_number}"}
+              </code>
+              .
+            </p>
+          </div>
+
+          {filters.selectedBuildingSlug && (
+            <button
+              type="button"
+              onClick={() =>
+                setFilters({ ...filters, selectedBuildingSlug: null })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
+            >
+              Filtering by:{" "}
+              <strong>
+                {buildingMap.get(filters.selectedBuildingSlug)?.name ??
+                  filters.selectedBuildingSlug}
+              </strong>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {filteredUnits.length === 0 ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
+            <p className="text-sm font-medium text-slate-300">
+              No 2-bedroom units match your current filter selection.
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Try toggling off the April 15–30 window filter or selecting
+              &ldquo;Reset Filters&rdquo; above.
+            </p>
+          </div>
+        ) : (
+          <div className="grid gap-5">
+            {filteredUnits.map((unit) => (
+              <UnitCard
+                key={unit.id}
+                unit={unit}
+                building={buildingMap.get(unit.building_slug)}
+                onSaveEvaluation={handleSaveEvaluation}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Section 2: Target Luxury Properties Grid */}
       <section>
         <div className="mb-5 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-semibold text-white">
-              Target Luxury Properties ({SEED_BUILDINGS.length})
+              Target Luxury Properties ({filteredBuildings.length})
             </h2>
             <p className="text-xs text-slate-400">
-              Pre-populated in Supabase (`supabase/seed.sql`) and Python scraper
-              registry (`scraper/config.py`).
+              Click a building&apos;s unit count button to filter the Unit
+              Inspector above to that property.
             </p>
           </div>
         </div>
 
-        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-          {SEED_BUILDINGS.map((building) => (
-            <article
-              key={building.slug}
-              className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-5 transition hover:border-slate-700 hover:bg-slate-900"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-lg font-semibold text-white">
-                      {building.name}
-                    </h3>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
-                      <MapPin className="h-3.5 w-3.5 text-slate-500" />
-                      {building.address}
-                    </p>
-                  </div>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium uppercase ${
-                      ENGINE_BADGE_STYLES[building.scraper_engine]
-                    }`}
-                  >
-                    <Cpu className="h-3 w-3" />
-                    {building.scraper_engine}
-                  </span>
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
-                      LINE_BADGE_STYLES[building.metro_north_line]
-                    }`}
-                  >
-                    <TrainFront className="h-3.5 w-3.5" />
-                    {building.metro_north_station} ({building.metro_north_line})
-                  </span>
-
-                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300">
-                    <Clock className="h-3.5 w-3.5 text-sky-400" />
-                    {building.walk_time_minutes} min walk
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-5 border-t border-slate-800/80 pt-3.5 flex items-center justify-between text-xs text-slate-400">
-                <div className="flex items-center gap-3">
-                  <span>
-                    Parking:{" "}
-                    <strong className="text-slate-200">
-                      {building.parking_monthly_fee
-                        ? `$${building.parking_monthly_fee}/mo`
-                        : "TBD"}
-                    </strong>
-                  </span>
-                  <span>
-                    Amenity:{" "}
-                    <strong className="text-slate-200">
-                      {building.amenity_fee_annual
-                        ? `$${building.amenity_fee_annual}/yr`
-                        : "TBD"}
-                    </strong>
-                  </span>
-                </div>
-
-                <a
-                  href={building.website_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-sky-400 hover:text-sky-300"
-                >
-                  Website
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </div>
-            </article>
-          ))}
-        </div>
+        <BuildingGrid
+          buildings={filteredBuildings}
+          units={units}
+          selectedBuildingSlug={filters.selectedBuildingSlug}
+          onSelectBuilding={(slug) =>
+            setFilters({ ...filters, selectedBuildingSlug: slug })
+          }
+        />
       </section>
     </main>
   );
 }
-

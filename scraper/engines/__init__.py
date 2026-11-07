@@ -2,8 +2,9 @@
 Base ingestion engine abstractions for Westchester Rentals property scrapers.
 
 All concrete engines (RentCafe, RealPage, Bozzuto, Avalon, Custom) inherit from
-`BaseScraperEngine` and return validated `ScrapedUnitPayload` instances ready
-for idempotent upsert into Supabase `units`.
+`BaseScraperEngine` and upsert normalized `ScrapedUnitPayload` records into
+Google Cloud Firestore (`units/{building_slug}_{unit_number}`) using
+`firebase_admin`.
 """
 
 from __future__ import annotations
@@ -11,30 +12,47 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from datetime import date, datetime, timezone
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import firebase_admin
+from firebase_admin import credentials, firestore
+from pydantic import BaseModel, Field
 
 from scraper.config import BuildingTarget, SEARCH_CRITERIA, SearchCriteria
 
-try:
-    from pydantic import BaseModel, Field
-except ImportError:  # Graceful fallback when running outside virtualenv before pip install
-    class BaseModel:  # type: ignore[no-redef]
-        def __init__(self, **kwargs: Any) -> None:
-            for key, value in kwargs.items():
-                setattr(self, key, value)
-
-        def model_dump(self) -> Dict[str, Any]:
-            return dict(self.__dict__)
-
-    def Field(default: Any = None, **_: Any) -> Any:  # type: ignore[misc]
-        return default
-
-
 logger = logging.getLogger(__name__)
+
+SERVICE_ACCOUNT_PATH = "scraper/serviceAccountKey.json"
+
+
+def get_firestore_client(
+    cert_path: str = SERVICE_ACCOUNT_PATH,
+) -> Any:
+    """
+    Authenticate with Google Cloud Firestore using
+    `firebase_admin.credentials.Certificate('scraper/serviceAccountKey.json')`.
+    """
+    if not firebase_admin._apps:
+        resolved_path = Path(cert_path)
+        if not resolved_path.exists():
+            # Fallback relative to repository root if invoked from inside scraper/
+            alt_path = Path(__file__).resolve().parents[1] / "serviceAccountKey.json"
+            if alt_path.exists():
+                resolved_path = alt_path
+
+        cred = credentials.Certificate(str(resolved_path))
+        firebase_admin.initialize_app(cred)
+
+    return firestore.client()
 
 
 class ScrapedUnitPayload(BaseModel):
-    """Normalized 2BR apartment unit record ready for Supabase persistence."""
+    """
+    Normalized 2BR apartment unit record ready for Firestore persistence.
+    Deliberately omits `evaluations` so `merge=True` upserts never overwrite
+    Zach or Ima's reviews.
+    """
 
     unit_number: str
     layout: str = Field(default="2BR / 2BA")
@@ -60,9 +78,19 @@ class BaseScraperEngine(ABC):
         self,
         building: BuildingTarget,
         criteria: SearchCriteria = SEARCH_CRITERIA,
+        service_account_path: str = SERVICE_ACCOUNT_PATH,
     ) -> None:
         self.building = building
         self.criteria = criteria
+        self.service_account_path = service_account_path
+        self._db: Any = None
+
+    @property
+    def db(self) -> Any:
+        """Lazy-loaded Firestore client authenticated via `scraper/serviceAccountKey.json`."""
+        if self._db is None:
+            self._db = get_firestore_client(self.service_account_path)
+        return self._db
 
     @abstractmethod
     async def fetch_raw(self) -> str | Dict[str, Any]:
@@ -100,8 +128,46 @@ class BaseScraperEngine(ABC):
             <= self.criteria.broader_month_end
         )
 
-    async def run(self) -> List[ScrapedUnitPayload]:
-        """Execute fetch -> parse -> filter pipeline for the configured building."""
+    def build_firestore_unit_payload(
+        self, unit: ScrapedUnitPayload
+    ) -> Dict[str, Any]:
+        """
+        Build the dictionary payload for Firestore upsert.
+        IMPORTANT: Completely omits the `evaluations` key so `set(data, merge=True)`
+        never overwrites existing reviews from Zach or Ima.
+        """
+        doc_id = f"{self.building.slug}_{unit.unit_number}"
+        raw = unit.model_dump()
+        raw.pop("evaluations", None)
+
+        if isinstance(raw.get("available_date"), date):
+            raw["available_date"] = raw["available_date"].isoformat()
+
+        data: Dict[str, Any] = {
+            "id": doc_id,
+            "building_slug": self.building.slug,
+            **raw,
+            "last_seen_at": datetime.now(timezone.utc).isoformat(),
+        }
+        # Guarantee `evaluations` is never present in scraper upsert payload
+        data.pop("evaluations", None)
+        return data
+
+    def upsert_units(self, units: List[ScrapedUnitPayload]) -> int:
+        """
+        Upsert scraped units into Firestore `units` collection using deterministic
+        ID `{building_slug}_{unit_number}` and `merge=True`.
+        """
+        upserted_count = 0
+        for unit in units:
+            doc_id = f"{self.building.slug}_{unit.unit_number}"
+            data = self.build_firestore_unit_payload(unit)
+            self.db.collection("units").document(doc_id).set(data, merge=True)
+            upserted_count += 1
+        return upserted_count
+
+    async def run(self, persist: bool = True) -> List[ScrapedUnitPayload]:
+        """Execute fetch -> parse -> filter -> Firestore upsert pipeline."""
         logger.info(
             "Starting %s scraper for %s (%s)",
             self.engine_name,
@@ -111,6 +177,10 @@ class BaseScraperEngine(ABC):
         raw_payload = await self.fetch_raw()
         all_units = await self.parse_units(raw_payload)
         filtered = [u for u in all_units if self.matches_criteria(u)]
+
+        if persist and filtered:
+            self.upsert_units(filtered)
+
         logger.info(
             "Scraped %d total units (%d matching 2BR criteria) for %s at %s",
             len(all_units),
@@ -121,5 +191,4 @@ class BaseScraperEngine(ABC):
         return filtered
 
 
-__all__ = ["BaseScraperEngine", "ScrapedUnitPayload"]
-
+__all__ = ["BaseScraperEngine", "ScrapedUnitPayload", "get_firestore_client"]

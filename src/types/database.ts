@@ -18,7 +18,9 @@ export type ScraperEngine =
   | "avalon"
   | "custom";
 
-export type Reviewer = "Zach" | "Ima";
+export type ReviewerKey = "zach" | "ima";
+
+export type ReviewerDisplayName = "Zach" | "Ima";
 
 export type EvaluationStatus =
   | "Shortlist"
@@ -27,51 +29,57 @@ export type EvaluationStatus =
   | "Applied"
   | "Rejected";
 
+export interface ReviewerEvaluation {
+  rating: number;
+  status: EvaluationStatus;
+  notes: string;
+  updated_at: string;
+}
+
 export interface Building {
-  id: string;
-  name: string;
   slug: string;
-  city: WestchesterCity;
+  name: string;
   address: string;
-  metro_north_station: string;
-  metro_north_line: MetroNorthLine;
+  city: WestchesterCity;
+  station: string;
+  line: MetroNorthLine;
   walk_time_minutes: number;
+  peak_commute_minutes: number;
   pet_policy: string;
   parking_monthly_fee: number | null;
   amenity_fee_annual: number | null;
   website_url: string;
   scraper_engine: ScraperEngine;
-  created_at: string;
 }
 
 export interface Unit {
+  /** Deterministic Firestore document ID: `{building_slug}_{unit_number}` */
   id: string;
-  building_id: string;
+  building_slug: string;
   unit_number: string;
   layout: string;
   bedrooms: number;
   bathrooms: number;
   sqft: number | null;
   rent_monthly: number | null;
-  gross_rent: number | null;
+  gross_rent?: number | null;
   net_effective_rent: number | null;
-  concession_notes: string | null;
+  concession_notes?: string | null;
   available_date: string | null;
-  floorplan_name: string | null;
-  direct_url: string;
+  floorplan_name?: string | null;
   is_active: boolean;
-  first_seen_at: string;
-  last_seen_at: string;
+  direct_url: string;
+  evaluations?: {
+    zach?: ReviewerEvaluation;
+    ima?: ReviewerEvaluation;
+  };
 }
 
-export interface Evaluation {
-  id: string;
-  unit_id: string;
-  building_id: string;
-  reviewer: Reviewer;
-  rating: number | null;
-  status: EvaluationStatus;
-  notes: string;
-  updated_at: string;
+export interface FilterState {
+  cities: WestchesterCity[];
+  line: MetroNorthLine | "ALL";
+  maxWalkMinutes: number;
+  aprilWindowOnly: boolean;
+  mutualShortlistOnly: boolean;
+  selectedBuildingSlug: string | null;
 }
-

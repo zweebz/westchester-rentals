@@ -1,0 +1,219 @@
+"use client";
+
+import {
+  CalendarCheck2,
+  Footprints,
+  HeartHandshake,
+  MapPin,
+  RotateCcw,
+  TrainFront,
+} from "lucide-react";
+import type {
+  FilterState,
+  MetroNorthLine,
+  WestchesterCity,
+} from "@/types/database";
+
+const ALL_CITIES: WestchesterCity[] = [
+  "New Rochelle",
+  "White Plains",
+  "Yonkers",
+  "Mount Vernon",
+  "Mamaroneck",
+  "Harrison",
+];
+
+const METRO_NORTH_LINES: Array<MetroNorthLine | "ALL"> = [
+  "ALL",
+  "New Haven Line",
+  "Harlem Line",
+  "Hudson Line",
+];
+
+interface FilterBarProps {
+  filters: FilterState;
+  onChange: (next: FilterState) => void;
+  totalBuildings: number;
+  filteredBuildingsCount: number;
+  totalUnits: number;
+  filteredUnitsCount: number;
+}
+
+export function FilterBar({
+  filters,
+  onChange,
+  totalBuildings,
+  filteredBuildingsCount,
+  totalUnits,
+  filteredUnitsCount,
+}: FilterBarProps) {
+  const toggleCity = (city: WestchesterCity) => {
+    const exists = filters.cities.includes(city);
+    const nextCities = exists
+      ? filters.cities.filter((c) => c !== city)
+      : [...filters.cities, city];
+    onChange({ ...filters, cities: nextCities });
+  };
+
+  const resetFilters = () => {
+    onChange({
+      cities: [],
+      line: "ALL",
+      maxWalkMinutes: 15,
+      aprilWindowOnly: false,
+      mutualShortlistOnly: false,
+      selectedBuildingSlug: null,
+    });
+  };
+
+  return (
+    <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-6 shadow-lg backdrop-blur">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+            Search &amp; Commute Filters
+          </h2>
+          <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs text-slate-300">
+            Showing{" "}
+            <strong className="text-white">{filteredBuildingsCount}</strong>/
+            {totalBuildings} buildings &bull;{" "}
+            <strong className="text-white">{filteredUnitsCount}</strong>/
+            {totalUnits} 2BR units
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={resetFilters}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Reset Filters
+        </button>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Westchester Cities Multi-Select */}
+        <div className="lg:col-span-5">
+          <label className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-400">
+            <MapPin className="h-3.5 w-3.5 text-sky-400" />
+            Westchester Municipalities (Multi-Select)
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {ALL_CITIES.map((city) => {
+              const active = filters.cities.includes(city);
+              return (
+                <button
+                  key={city}
+                  type="button"
+                  onClick={() => toggleCity(city)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? "border-sky-500/60 bg-sky-500/20 text-sky-200 shadow-sm"
+                      : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                  }`}
+                >
+                  {city}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Metro-North Line Filter */}
+        <div className="lg:col-span-4">
+          <label className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-400">
+            <TrainFront className="h-3.5 w-3.5 text-emerald-400" />
+            Metro-North Corridor
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {METRO_NORTH_LINES.map((lineOption) => {
+              const active = filters.line === lineOption;
+              return (
+                <button
+                  key={lineOption}
+                  type="button"
+                  onClick={() => onChange({ ...filters, line: lineOption })}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200 shadow-sm"
+                      : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                  }`}
+                >
+                  {lineOption === "ALL" ? "All Lines" : lineOption}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Walk Time Slider & Toggles */}
+        <div className="flex flex-col justify-between gap-4 lg:col-span-3">
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 font-medium text-slate-400">
+                <Footprints className="h-3.5 w-3.5 text-amber-400" />
+                Max Station Walk
+              </span>
+              <span className="font-semibold text-amber-300">
+                &le; {filters.maxWalkMinutes} min
+              </span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={15}
+              step={1}
+              value={filters.maxWalkMinutes}
+              onChange={(e) =>
+                onChange({
+                  ...filters,
+                  maxWalkMinutes: Number(e.target.value),
+                })
+              }
+              className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-800 accent-amber-400"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...filters,
+                  aprilWindowOnly: !filters.aprilWindowOnly,
+                })
+              }
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                filters.aprilWindowOnly
+                  ? "border-indigo-500/60 bg-indigo-500/20 text-indigo-200"
+                  : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+              }`}
+            >
+              <CalendarCheck2 className="h-3.5 w-3.5" />
+              Apr 15–30 Target
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...filters,
+                  mutualShortlistOnly: !filters.mutualShortlistOnly,
+                })
+              }
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                filters.mutualShortlistOnly
+                  ? "border-rose-500/60 bg-rose-500/20 text-rose-200"
+                  : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+              }`}
+            >
+              <HeartHandshake className="h-3.5 w-3.5" />
+              Mutual Shortlist
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

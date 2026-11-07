@@ -1,0 +1,148 @@
+"use client";
+
+import {
+  Cat,
+  Clock,
+  Cpu,
+  ExternalLink,
+  Filter,
+  MapPin,
+  Timer,
+  TrainFront,
+} from "lucide-react";
+import type { Building, MetroNorthLine, ScraperEngine } from "@/types/database";
+
+const LINE_BADGE_STYLES: Record<MetroNorthLine, string> = {
+  "New Haven Line": "bg-red-500/15 text-red-300 border-red-500/30",
+  "Harlem Line": "bg-blue-500/15 text-blue-300 border-blue-500/30",
+  "Hudson Line": "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+};
+
+const ENGINE_BADGE_STYLES: Record<ScraperEngine, string> = {
+  rentcafe: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+  realpage: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+  bozzuto: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+  avalon: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
+  custom: "bg-slate-500/20 text-slate-300 border-slate-500/30",
+};
+
+interface BuildingCardProps {
+  building: Building;
+  unitCount: number;
+  isSelected: boolean;
+  onSelectBuilding: (slug: string | null) => void;
+}
+
+export function BuildingCard({
+  building,
+  unitCount,
+  isSelected,
+  onSelectBuilding,
+}: BuildingCardProps) {
+  return (
+    <article
+      className={`flex flex-col justify-between rounded-xl border p-5 transition ${
+        isSelected
+          ? "border-sky-500/70 bg-slate-900 shadow-lg shadow-sky-950/40"
+          : "border-slate-800 bg-slate-900/60 hover:border-slate-700 hover:bg-slate-900"
+      }`}
+    >
+      <div>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-semibold text-white">
+              {building.name}
+            </h3>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              {building.address}
+            </p>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium uppercase ${
+              ENGINE_BADGE_STYLES[building.scraper_engine]
+            }`}
+          >
+            <Cpu className="h-3 w-3" />
+            {building.scraper_engine}
+          </span>
+        </div>
+
+        {/* Transit, Walk Time, Peak GCT Commute & 2-Cat Badges */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+              LINE_BADGE_STYLES[building.line]
+            }`}
+          >
+            <TrainFront className="h-3.5 w-3.5" />
+            {building.station} &bull; {building.line}
+          </span>
+
+          <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200">
+            <Clock className="h-3.5 w-3.5 text-sky-400" />
+            {building.walk_time_minutes} min walk
+          </span>
+
+          <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-300">
+            <Timer className="h-3.5 w-3.5 text-indigo-400" />
+            ~{building.peak_commute_minutes}m to GCT
+          </span>
+
+          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
+            <Cat className="h-3.5 w-3.5" />
+            2-Cat Friendly
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3.5 text-xs text-slate-400">
+        <div className="flex items-center gap-3">
+          <span>
+            Parking:{" "}
+            <strong className="text-slate-200">
+              {building.parking_monthly_fee
+                ? `$${building.parking_monthly_fee}/mo`
+                : "TBD"}
+            </strong>
+          </span>
+          <span>
+            Amenity:{" "}
+            <strong className="text-slate-200">
+              {building.amenity_fee_annual
+                ? `$${building.amenity_fee_annual}/yr`
+                : "TBD"}
+            </strong>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onSelectBuilding(isSelected ? null : building.slug)
+            }
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              isSelected
+                ? "border-sky-500/60 bg-sky-500/20 text-sky-200"
+                : "border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-600 hover:text-white"
+            }`}
+          >
+            <Filter className="h-3 w-3" />
+            {unitCount} {unitCount === 1 ? "Unit" : "Units"}
+          </button>
+
+          <a
+            href={building.website_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-800/50 px-2.5 py-1 font-medium text-sky-400 transition hover:border-sky-500/40 hover:text-sky-300"
+          >
+            Website
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      </div>
+    </article>
+  );
+}

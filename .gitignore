@@ -9,12 +9,14 @@ out/
 build/
 dist/
 
-# Environment variables
+# Environment variables & Secrets
 .env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+scraper/serviceAccountKey.json
+*serviceAccount*.json
 
 # Python & Scraper
 __pycache__/
@@ -45,4 +47,3 @@ next-env.d.ts
 Thumbs.db
 .idea/
 .vscode/
-

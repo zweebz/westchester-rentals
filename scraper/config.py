@@ -74,6 +74,11 @@ class BuildingTarget:
 
 SEARCH_CRITERIA = SearchCriteria()
 
+ALERT_RECIPIENTS: List[str] = [
+    "zachary.zweibel@gmail.com",
+    # "iottoduring@gmail.com",  # Temporarily commented out
+]
+
 TARGET_BUILDINGS: Dict[str, BuildingTarget] = {
     "360-huguenot": BuildingTarget(
         name="360 Huguenot",

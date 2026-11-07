@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Literal, Optional
 from dotenv import load_dotenv
 import httpx
 
-from scraper.config import TARGET_BUILDINGS, BuildingTarget
+from scraper.config import ALERT_RECIPIENTS, TARGET_BUILDINGS, BuildingTarget
 from scraper.engines import ScrapedUnitPayload
 
 # Ensure environment variables from .env.local and .env are loaded for CLI runs
@@ -94,14 +94,13 @@ class EmailNotifier:
 
         if alert_recipients is not None:
             self.alert_recipients = alert_recipients
-        else:
-            raw_recipients = os.environ.get(
-                "ALERT_RECIPIENTS",
-                "zachary.zweibel@gmail.com,iottoduring@gmail.com",
-            )
+        elif "ALERT_RECIPIENTS" in os.environ:
+            raw_recipients = os.environ.get("ALERT_RECIPIENTS", "")
             self.alert_recipients = [
                 r.strip() for r in raw_recipients.split(",") if r.strip()
             ]
+        else:
+            self.alert_recipients = list(ALERT_RECIPIENTS)
 
         self.pacing_delay_seconds = pacing_delay_seconds
 

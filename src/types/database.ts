@@ -75,6 +75,14 @@ export interface Unit {
   };
 }
 
+export type UnitSortOption =
+  | "rent_asc"
+  | "rent_desc"
+  | "total_fees_asc"
+  | "total_fees_desc"
+  | "price_sqft_asc"
+  | "price_sqft_desc";
+
 export interface FilterState {
   cities: WestchesterCity[];
   line: MetroNorthLine | "ALL";
@@ -82,4 +90,5 @@ export interface FilterState {
   aprilWindowOnly: boolean;
   mutualShortlistOnly: boolean;
   selectedBuildingSlug: string | null;
+  sortBy: UnitSortOption;
 }

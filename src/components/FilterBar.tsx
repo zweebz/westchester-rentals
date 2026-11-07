@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowUpDown,
   CalendarCheck2,
   Footprints,
   HeartHandshake,
@@ -8,9 +9,11 @@ import {
   RotateCcw,
   TrainFront,
 } from "lucide-react";
+import { SORT_OPTIONS } from "@/lib/pricing";
 import type {
   FilterState,
   MetroNorthLine,
+  UnitSortOption,
   WestchesterCity,
 } from "@/types/database";
 
@@ -63,6 +66,7 @@ export function FilterBar({
       aprilWindowOnly: false,
       mutualShortlistOnly: false,
       selectedBuildingSlug: null,
+      sortBy: "rent_asc",
     });
   };
 
@@ -82,14 +86,44 @@ export function FilterBar({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={resetFilters}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Reset Filters
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Sort By Dropdown */}
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="sort-by-select"
+              className="flex items-center gap-1.5 text-xs font-medium text-slate-400"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5 text-sky-400" />
+              Sort By:
+            </label>
+            <select
+              id="sort-by-select"
+              value={filters.sortBy}
+              onChange={(e) =>
+                onChange({
+                  ...filters,
+                  sortBy: e.target.value as UnitSortOption,
+                })
+              }
+              className="rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-sm transition hover:border-slate-600 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Filters
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">

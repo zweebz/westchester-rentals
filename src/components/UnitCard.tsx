@@ -8,6 +8,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import { DualEvaluationWidget } from "@/components/DualEvaluationWidget";
+import {
+  getUnitPricePerSqFt,
+  getUnitEstTotalWithFees,
+} from "@/lib/pricing";
 import type {
   Building,
   ReviewerEvaluation,
@@ -32,12 +36,8 @@ export function isWithinAprilTargetWindow(dateStr: string | null): boolean {
 
 export function UnitCard({ unit, building, onSaveEvaluation }: UnitCardProps) {
   const inTargetWindow = isWithinAprilTargetWindow(unit.available_date);
-  const monthlyParking = building?.parking_monthly_fee ?? 0;
-  const monthlyAmenity = building?.amenity_fee_annual
-    ? Math.round(building.amenity_fee_annual / 12)
-    : 0;
-  const baseRent = unit.net_effective_rent ?? unit.rent_monthly ?? 0;
-  const estimatedAllInMonthly = baseRent + monthlyParking + monthlyAmenity;
+  const pricePerSqFt = getUnitPricePerSqFt(unit);
+  const estTotalWithFees = getUnitEstTotalWithFees(unit, building);
 
   return (
     <article className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-md transition hover:border-slate-700">
@@ -68,6 +68,11 @@ export function UnitCard({ unit, building, onSaveEvaluation }: UnitCardProps) {
             <span className="inline-flex items-center gap-1">
               <Maximize2 className="h-3.5 w-3.5 text-slate-400" />
               {unit.sqft ? `${unit.sqft.toLocaleString()} sq ft` : "Sqft TBD"}
+              {pricePerSqFt != null && (
+                <span className="font-medium text-sky-400">
+                  (${pricePerSqFt.toFixed(2)}/sq ft)
+                </span>
+              )}
             </span>
             <span className="inline-flex items-center gap-1">
               <Calendar className="h-3.5 w-3.5 text-sky-400" />
@@ -88,6 +93,13 @@ export function UnitCard({ unit, building, onSaveEvaluation }: UnitCardProps) {
                 ? `$${unit.rent_monthly.toLocaleString()}/mo`
                 : "Inquire"}
             </div>
+            {pricePerSqFt != null ? (
+              <div className="text-[11px] font-semibold text-sky-400">
+                ${pricePerSqFt.toFixed(2)} / sq ft
+              </div>
+            ) : (
+              <div className="text-[11px] text-slate-500">Sqft pricing N/A</div>
+            )}
           </div>
 
           {unit.net_effective_rent &&
@@ -100,14 +112,27 @@ export function UnitCard({ unit, building, onSaveEvaluation }: UnitCardProps) {
               </div>
             )}
 
-          {baseRent > 0 && (
+          {estTotalWithFees != null ? (
             <div className="border-l border-slate-800 pl-4">
               <div className="flex items-center gap-0.5 text-[11px] text-slate-400">
                 <DollarSign className="h-3 w-3 text-amber-400" />
                 Est. Total w/ Fees
               </div>
               <div className="text-sm font-semibold text-amber-200">
-                ${estimatedAllInMonthly.toLocaleString()}/mo
+                ${Math.round(estTotalWithFees).toLocaleString()}/mo
+              </div>
+              <div className="text-[10px] text-slate-500">
+                incl. parking &amp; amenities
+              </div>
+            </div>
+          ) : (
+            <div className="border-l border-slate-800 pl-4">
+              <div className="flex items-center gap-0.5 text-[11px] text-slate-400">
+                <DollarSign className="h-3 w-3 text-amber-400" />
+                Est. Total w/ Fees
+              </div>
+              <div className="text-sm font-semibold text-slate-400">
+                Inquire
               </div>
             </div>
           )}

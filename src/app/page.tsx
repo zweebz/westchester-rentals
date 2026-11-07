@@ -8,6 +8,7 @@ import {
   setDoc,
 } from "firebase/firestore";
 import {
+  ArrowUpDown,
   Building2,
   Calendar,
   Cat,
@@ -25,12 +26,14 @@ import {
 } from "@/components/UnitCard";
 import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
+import { sortUnits, SORT_OPTIONS } from "@/lib/pricing";
 import type {
   Building,
   FilterState,
   ReviewerEvaluation,
   ReviewerKey,
   Unit,
+  UnitSortOption,
 } from "@/types/database";
 
 export default function HomePage() {
@@ -47,6 +50,7 @@ export default function HomePage() {
     aprilWindowOnly: false,
     mutualShortlistOnly: false,
     selectedBuildingSlug: null,
+    sortBy: "rent_asc",
   });
 
   useEffect(() => {
@@ -162,6 +166,10 @@ export default function HomePage() {
     filters.aprilWindowOnly,
     filters.mutualShortlistOnly,
   ]);
+
+  const sortedUnits = useMemo(() => {
+    return sortUnits(filteredUnits, filters.sortBy, buildingMap);
+  }, [filteredUnits, filters.sortBy, buildingMap]);
 
   const mutualShortlistCount = useMemo(() => {
     return units.filter(
@@ -296,13 +304,13 @@ export default function HomePage() {
         filteredUnitsCount={filteredUnits.length}
       />
 
-      {/* Section 1: Unit Inspector & Dual Evaluation System */}
+      {/* Section 1: Unit Inspector & Dual Review */}
       <section className="mb-12">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-xl font-semibold text-white">
               <Layers className="h-5 w-5 text-sky-400" />
-              2BR Unit Inspector &amp; Dual Review ({filteredUnits.length})
+              2BR Unit Inspector &amp; Dual Review ({sortedUnits.length})
             </h2>
             <p className="text-xs text-slate-400">
               Rate 1–5 stars, update status, and compare Zach &amp; Ima&apos;s
@@ -314,25 +322,54 @@ export default function HomePage() {
             </p>
           </div>
 
-          {filters.selectedBuildingSlug && (
-            <button
-              type="button"
-              onClick={() =>
-                setFilters({ ...filters, selectedBuildingSlug: null })
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
-            >
-              Filtering by:{" "}
-              <strong>
-                {buildingMap.get(filters.selectedBuildingSlug)?.name ??
-                  filters.selectedBuildingSlug}
-              </strong>
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {filters.selectedBuildingSlug && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters({ ...filters, selectedBuildingSlug: null })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
+              >
+                Filtering by:{" "}
+                <strong>
+                  {buildingMap.get(filters.selectedBuildingSlug)?.name ??
+                    filters.selectedBuildingSlug}
+                </strong>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="inspector-sort-select"
+                className="flex items-center gap-1 text-xs text-slate-400"
+              >
+                <ArrowUpDown className="h-3.5 w-3.5 text-sky-400" />
+                Sort:
+              </label>
+              <select
+                id="inspector-sort-select"
+                value={filters.sortBy}
+                onChange={(e) =>
+                  setFilters({
+                    ...filters,
+                    sortBy: e.target.value as UnitSortOption,
+                  })
+                }
+                className="rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-xs font-medium text-slate-200 shadow-sm transition hover:border-slate-600 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
-        {filteredUnits.length === 0 ? (
+        {sortedUnits.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
             <p className="text-sm font-medium text-slate-300">
               No 2-bedroom units match your current filter selection.
@@ -344,7 +381,7 @@ export default function HomePage() {
           </div>
         ) : (
           <div className="grid gap-5">
-            {filteredUnits.map((unit) => (
+            {sortedUnits.map((unit) => (
               <UnitCard
                 key={unit.id}
                 unit={unit}

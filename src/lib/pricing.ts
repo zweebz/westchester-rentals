@@ -7,6 +7,8 @@ export const SORT_OPTIONS: { label: string; value: UnitSortOption }[] = [
   { label: "Est Total w/ Fees: High to Low", value: "total_fees_desc" },
   { label: "Price / Sq Ft: Low to High", value: "price_sqft_asc" },
   { label: "Price / Sq Ft: High to Low", value: "price_sqft_desc" },
+  { label: "Sq Ft: High to Low", value: "sqft_desc" },
+  { label: "Sq Ft: Low to High", value: "sqft_asc" },
 ];
 
 /**
@@ -133,6 +135,13 @@ export function sortUnits(
         isAscending = sortBy === "price_sqft_asc";
         break;
       }
+      case "sqft_desc":
+      case "sqft_asc": {
+        valA = a.sqft != null && !isNaN(a.sqft) && a.sqft > 0 ? a.sqft : null;
+        valB = b.sqft != null && !isNaN(b.sqft) && b.sqft > 0 ? b.sqft : null;
+        isAscending = sortBy === "sqft_asc";
+        break;
+      }
     }
 
     // Null values always sort to the bottom regardless of order
@@ -142,6 +151,17 @@ export function sortUnits(
 
     if (valA !== valB) {
       return isAscending ? valA - valB : valB - valA;
+    }
+
+    // When tied on square footage in sqft_desc / sqft_asc, use lowest gross rent as secondary tie-breaker
+    if (sortBy === "sqft_desc" || sortBy === "sqft_asc") {
+      const rentA = getUnitGrossRent(a);
+      const rentB = getUnitGrossRent(b);
+      if (rentA !== null && rentB !== null && rentA !== rentB) {
+        return rentA - rentB;
+      }
+      if (rentA !== null && rentB === null) return -1;
+      if (rentA === null && rentB !== null) return 1;
     }
 
     return a.id.localeCompare(b.id);

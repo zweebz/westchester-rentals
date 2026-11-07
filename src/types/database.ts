@@ -83,7 +83,9 @@ export type UnitSortOption =
   | "total_fees_asc"
   | "total_fees_desc"
   | "price_sqft_asc"
-  | "price_sqft_desc";
+  | "price_sqft_desc"
+  | "sqft_desc"
+  | "sqft_asc";
 
 export interface FilterState {
   cities: WestchesterCity[];

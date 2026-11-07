@@ -13,17 +13,181 @@ from abc import ABC, abstractmethod
 from datetime import date, datetime, timezone
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Type
 
 import firebase_admin
 from firebase_admin import credentials, firestore
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from scraper.config import BuildingTarget, SEARCH_CRITERIA, SearchCriteria
 
 logger = logging.getLogger(__name__)
 
 SERVICE_ACCOUNT_PATH = "scraper/serviceAccountKey.json"
+
+_IMMEDIATE_TOKENS = {
+    "available now",
+    "now",
+    "immediate",
+    "immediately",
+    "move in now",
+    "ready now",
+    "vacant",
+    "today",
+}
+
+_UNKNOWN_DATE_TOKENS = {
+    "",
+    "n/a",
+    "na",
+    "none",
+    "null",
+    "tbd",
+    "call",
+    "call for availability",
+    "contact us",
+    "inquire",
+    "coming soon",
+}
+
+_DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%m/%d/%Y",
+    "%m/%d/%y",
+    "%m-%d-%Y",
+    "%m-%d-%y",
+    "%Y/%m/%d",
+    "%b %d, %Y",
+    "%B %d, %Y",
+    "%b. %d, %Y",
+    "%d %b %Y",
+    "%d %B %Y",
+    "%b %d %Y",
+    "%B %d %Y",
+)
+
+
+def parse_available_date(
+    raw_value: Any,
+    reference_today: Optional[date] = None,
+) -> Optional[date]:
+    """
+    Resiliently parse unit availability dates from heterogeneous property portals.
+
+    - Handles 'Available Now', 'Immediate', 'Now', 'Vacant' -> `reference_today` (or `date.today()`).
+    - Handles 'TBD', 'Call for Availability', empty strings, or unparseable values -> `None`.
+    - Handles ISO strings, slash/dash dates, and textual month formats without raising exceptions.
+    - Never defaults unparseable dates into the April 15-30, 2027 target window.
+    """
+    if raw_value is None:
+        return None
+
+    if isinstance(raw_value, datetime):
+        return raw_value.date()
+
+    if isinstance(raw_value, date):
+        return raw_value
+
+    if not isinstance(raw_value, str):
+        raw_value = str(raw_value)
+
+    cleaned = raw_value.strip()
+    if not cleaned:
+        return None
+
+    # Strip common prefixes such as "Available: ", "Avail ", "Move-in: "
+    cleaned_lower = re.sub(
+        r"^(available\s*(on|date)?\s*[:\-]?|move[\-\s]*in\s*[:\-]?|avail\.?\s*[:\-]?)\s*",
+        "",
+        cleaned.lower(),
+    ).strip()
+
+    if cleaned.lower() in _IMMEDIATE_TOKENS or cleaned_lower in _IMMEDIATE_TOKENS:
+        return reference_today or date.today()
+
+    if cleaned.lower() in _UNKNOWN_DATE_TOKENS or cleaned_lower in _UNKNOWN_DATE_TOKENS:
+        return None
+
+    # Try ISO 8601 datetime strings (e.g. "2027-04-18T00:00:00Z")
+    iso_candidate = cleaned.split("T")[0].strip()
+    for candidate in (cleaned, cleaned_lower.title(), iso_candidate):
+        for fmt in _DATE_FORMATS:
+            try:
+                return datetime.strptime(candidate, fmt).date()
+            except ValueError:
+                continue
+
+    # Try extracting an embedded date pattern (MM/DD/YYYY, MM/DD/YY, or YYYY-MM-DD)
+    iso_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", cleaned)
+    if iso_match:
+        try:
+            return datetime.strptime(iso_match.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            pass
+
+    slash_match = re.search(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b", cleaned)
+    if slash_match:
+        token = slash_match.group(1)
+        for fmt in ("%m/%d/%Y", "%m/%d/%y"):
+            try:
+                return datetime.strptime(token, fmt).date()
+            except ValueError:
+                continue
+
+    text_match = re.search(
+        r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b", cleaned
+    )
+    if text_match:
+        normalized_text = f"{text_match.group(1)} {int(text_match.group(2))}, {text_match.group(3)}"
+        for fmt in ("%b %d, %Y", "%B %d, %Y"):
+            try:
+                return datetime.strptime(normalized_text, fmt).date()
+            except ValueError:
+                continue
+
+    logger.debug("Could not parse available_date from %r; returning None", raw_value)
+    return None
+
+
+def parse_currency(raw_value: Any) -> Optional[float]:
+    """Extract numeric monthly rent from strings like '$4,250 - $4,500/mo' or '4250'."""
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, (int, float)):
+        val = float(raw_value)
+        return val if val > 0 else None
+
+    text = str(raw_value).strip()
+    if not text or "call" in text.lower() or "inquire" in text.lower():
+        return None
+
+    match = re.search(r"\$?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,5})(?:\.[0-9]{1,2})?", text)
+    if not match:
+        return None
+    try:
+        val = float(match.group(0).replace("$", "").replace(",", "").strip())
+        return val if val > 0 else None
+    except ValueError:
+        return None
+
+
+def sanitize_unit_number(raw_unit: Any) -> str:
+    """Normalize unit numbers so Firestore IDs `{building_slug}_{unit_number}` are URL/path-safe."""
+    text = str(raw_unit or "").strip()
+    text = re.sub(r"^(apt\.?|apartment|unit|#)\s*", "", text, flags=re.IGNORECASE).strip()
+    text = re.sub(r"[^A-Za-z0-9\-]", "", text)
+    return text or "UNKNOWN"
+
+
+def format_layout_label(bedrooms: int, bathrooms: float) -> str:
+    """Format a normalized layout label such as '2BR / 2BA' or '2BR / 1BA'."""
+    bath_str = (
+        str(int(bathrooms))
+        if float(bathrooms).is_integer()
+        else f"{bathrooms:.1f}"
+    )
+    return f"{bedrooms}BR / {bath_str}BA"
 
 
 def get_firestore_client(
@@ -68,6 +232,16 @@ class ScrapedUnitPayload(BaseModel):
     direct_url: str
     is_active: bool = True
 
+    @field_validator("available_date", mode="before")
+    @classmethod
+    def _validate_available_date(cls, value: Any) -> Optional[date]:
+        return parse_available_date(value)
+
+    @field_validator("unit_number", mode="before")
+    @classmethod
+    def _validate_unit_number(cls, value: Any) -> str:
+        return sanitize_unit_number(value)
+
 
 class BaseScraperEngine(ABC):
     """Abstract base class for building-level apartment availability scrapers."""
@@ -107,21 +281,36 @@ class BaseScraperEngine(ABC):
     def matches_criteria(self, unit: ScrapedUnitPayload) -> bool:
         """
         Verify whether a scraped unit satisfies Zachary & Ima's target criteria:
-        1. 2-Bedroom layout (`bedrooms == 2` or layout matching `criteria.layouts`).
+        1. Strictly 2-Bedroom layout (`bedrooms == 2`).
         2. Building allows 2 cats (`criteria.pet_filter.cats_allowed`).
         """
         if not self.criteria.pet_filter.cats_allowed:
             return False
 
-        is_two_bed = unit.bedrooms == self.criteria.target_bedrooms or any(
-            token.lower() in unit.layout.lower() for token in self.criteria.layouts
+        return unit.bedrooms == self.criteria.target_bedrooms
+
+    def is_in_target_move_in_window(self, available_date: Optional[date]) -> bool:
+        """
+        Strictly check if a unit's available date falls inside the primary target window:
+        April 15, 2027 – April 30, 2027.
+        Returns False when `available_date` is None or outside April 15–30, 2027.
+        """
+        if available_date is None:
+            return False
+        return (
+            self.criteria.move_in_window_start
+            <= available_date
+            <= self.criteria.move_in_window_end
         )
-        return is_two_bed
 
     def is_in_april_2027_window(self, available_date: Optional[date]) -> bool:
-        """Check if a unit's available date falls within April 2027 (or April 15-30 window)."""
+        """
+        Check if a unit's available date falls within April 2027 (April 1–30, 2027).
+        Returns False when `available_date` is None so unknown/immediate dates never
+        falsely trigger April 2027 window alerts.
+        """
         if available_date is None:
-            return True
+            return False
         return (
             self.criteria.broader_month_start
             <= available_date
@@ -166,8 +355,8 @@ class BaseScraperEngine(ABC):
             upserted_count += 1
         return upserted_count
 
-    async def run(self, persist: bool = True) -> List[ScrapedUnitPayload]:
-        """Execute fetch -> parse -> filter -> Firestore upsert pipeline."""
+    async def scrape(self) -> List[ScrapedUnitPayload]:
+        """Execute fetch -> parse -> 2BR filter pipeline without writing to Firestore."""
         logger.info(
             "Starting %s scraper for %s (%s)",
             self.engine_name,
@@ -178,17 +367,55 @@ class BaseScraperEngine(ABC):
         all_units = await self.parse_units(raw_payload)
         filtered = [u for u in all_units if self.matches_criteria(u)]
 
-        if persist and filtered:
-            self.upsert_units(filtered)
-
         logger.info(
-            "Scraped %d total units (%d matching 2BR criteria) for %s at %s",
+            "Scraped %d total units (%d matching 2BR criteria) for %s",
             len(all_units),
             len(filtered),
             self.building.name,
-            datetime.now(timezone.utc).isoformat(),
         )
         return filtered
 
+    async def run(self, persist: bool = True) -> List[ScrapedUnitPayload]:
+        """Execute fetch -> parse -> filter -> optional Firestore upsert pipeline."""
+        filtered = await self.scrape()
+        if persist and filtered:
+            self.upsert_units(filtered)
+        return filtered
 
-__all__ = ["BaseScraperEngine", "ScrapedUnitPayload", "get_firestore_client"]
+
+def get_engine_for_building(
+    building: BuildingTarget,
+    criteria: SearchCriteria = SEARCH_CRITERIA,
+    service_account_path: str = SERVICE_ACCOUNT_PATH,
+) -> BaseScraperEngine:
+    """Instantiate the appropriate scraper engine for a `BuildingTarget`."""
+    from scraper.engines.bozzuto_avalon import AvalonEngine, BozzutoEngine
+    from scraper.engines.generic_dom import GenericDomEngine
+    from scraper.engines.realpage import RealPageEngine
+    from scraper.engines.rentcafe import RentCafeEngine
+
+    registry: Dict[str, Type[BaseScraperEngine]] = {
+        "rentcafe": RentCafeEngine,
+        "realpage": RealPageEngine,
+        "bozzuto": BozzutoEngine,
+        "avalon": AvalonEngine,
+        "custom": GenericDomEngine,
+    }
+    engine_cls = registry.get(building.scraper_engine, GenericDomEngine)
+    return engine_cls(
+        building=building,
+        criteria=criteria,
+        service_account_path=service_account_path,
+    )
+
+
+__all__ = [
+    "BaseScraperEngine",
+    "ScrapedUnitPayload",
+    "format_layout_label",
+    "get_engine_for_building",
+    "get_firestore_client",
+    "parse_available_date",
+    "parse_currency",
+    "sanitize_unit_number",
+]

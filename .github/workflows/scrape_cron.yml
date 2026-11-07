@@ -1,0 +1,95 @@
+name: Westchester 2BR Apartment Scraper Cron
+
+on:
+  schedule:
+    # Runs every 6 hours (00:00, 06:00, 12:00, 18:00 UTC)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run in dry-run mode (skip Firestore writes & live webhooks)"
+        required: false
+        default: false
+        type: boolean
+      building:
+        description: "Optional building slug filter (e.g. stella-new-rochelle)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  scrape-units:
+    name: Scrape Westchester 2BR Units & Dispatch Alerts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "scraper/requirements.txt"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r scraper/requirements.txt
+
+      - name: Install Playwright Chromium browser
+        run: playwright install --with-deps chromium
+
+      - name: Write Firestore service account key via Python os.environ
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          GCP_SERVICE_ACCOUNT_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+        run: |
+          python - <<'PY'
+          import base64
+          import json
+          import os
+          from pathlib import Path
+
+          raw = os.environ.get("GCP_SERVICE_ACCOUNT_KEY", "").strip()
+          if not raw:
+              raise SystemExit("Missing GCP_SERVICE_ACCOUNT_KEY secret in environment.")
+
+          try:
+              parsed = json.loads(raw)
+          except json.JSONDecodeError:
+              decoded = base64.b64decode(raw).decode("utf-8")
+              parsed = json.loads(decoded)
+
+          target = Path("scraper/serviceAccountKey.json")
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
+          print(f"Wrote credentials to {target} (project_id={parsed.get('project_id')!r})")
+          PY
+
+      - name: Execute Westchester Rentals Scraper Runner
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+          INPUT_BUILDING: ${{ github.event.inputs.building }}
+        run: |
+          ARGS=()
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=("--dry-run")
+          fi
+          if [ -n "$INPUT_BUILDING" ]; then
+            ARGS+=("--building" "$INPUT_BUILDING")
+          fi
+          python -m scraper.runner "${ARGS[@]}"
+
+      - name: Remove temporary serviceAccountKey.json
+        if: always()
+        run: rm -f scraper/serviceAccountKey.json
+

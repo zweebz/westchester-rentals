@@ -1,2 +1,1 @@
-"""Westchester Rentals background scraper package."""
-
+"""Westchester Rentals automated scraping and notification package."""

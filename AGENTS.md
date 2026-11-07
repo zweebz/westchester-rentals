@@ -42,9 +42,15 @@ westchester-rentals/
 └── scraper/
     ├── requirements.txt             # Python dependencies (httpx, playwright, bs4, pydantic, firebase-admin)
     ├── config.py                    # Structured registry of buildings, engines, and search filters
+    ├── notifier.py                  # Discord & Telegram webhook alert dispatcher (0.5s rate-limit pacing)
+    ├── runner.py                    # Orchestration, Firestore diff pipeline & CLI entrypoint
     ├── serviceAccountKey.json       # Firebase Admin service account key (gitignored)
     └── engines/
-        └── __init__.py              # BaseScraperEngine ABC & Firestore merge-upsert logic
+        ├── __init__.py              # BaseScraperEngine ABC, date/currency parsers & Firestore merge-upsert
+        ├── rentcafe.py              # RentCafeEngine (360 Huguenot, Stella, 3THIRTY3, The Continuum, Sawyer Place)
+        ├── realpage.py              # RealPageEngine (The Millennia, The Mason Mamaroneck)
+        ├── bozzuto_avalon.py        # BozzutoEngine (Two Clinton Park) & AvalonEngine (Avalon Harrison)
+        └── generic_dom.py           # GenericDomEngine Playwright fallback (25 North Lex)
 ```
 
 ---

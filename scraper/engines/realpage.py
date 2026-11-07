@@ -12,8 +12,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 import httpx
@@ -49,20 +49,34 @@ class RealPageEngine(BaseScraperEngine):
 
     async def fetch_raw(self) -> Dict[str, Any]:
         """Fetch RealPage floorplan and availability endpoints via `httpx.AsyncClient`."""
-        base_url = self.building.website_url.rstrip("/") + "/"
+        parsed = urlparse(self.building.website_url)
+        domain_root = f"{parsed.scheme}://{parsed.netloc}"
+
+        candidate_urls: List[str] = []
+        seen_urls: Set[str] = set()
+
+        seen_urls.add(self.building.website_url)
+        candidate_urls.append(self.building.website_url)
+
+        for rel_path in self.CANDIDATE_PATHS:
+            if not rel_path:
+                continue
+            target_url = urljoin(f"{domain_root}/", rel_path.lstrip("/"))
+            if target_url not in seen_urls:
+                seen_urls.add(target_url)
+                candidate_urls.append(target_url)
+
         pages: List[Dict[str, str]] = []
 
+        headers = dict(DEFAULT_HEADERS)
+        headers["Referer"] = f"{domain_root}/"
+
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=headers,
             follow_redirects=True,
-            timeout=12.0,
+            timeout=10.0,
         ) as client:
-            for rel_path in self.CANDIDATE_PATHS:
-                target_url = (
-                    self.building.website_url
-                    if rel_path == ""
-                    else urljoin(base_url, rel_path)
-                )
+            for target_url in candidate_urls:
                 try:
                     resp = await client.get(target_url)
                     if resp.status_code == 200 and resp.text:
@@ -81,7 +95,7 @@ class RealPageEngine(BaseScraperEngine):
         self, raw_payload: str | Dict[str, Any]
     ) -> List[ScrapedUnitPayload]:
         """
-        Parse RealPage dynamic floorplan JSON, SightMap widgets, or rendered DOM listings for 2BR units.
+        Parse RealPage dynamic floorplan JSON, SightMap widgets, AppFolio listings, or rendered DOM for 2BR units.
         Returns an empty list [] if no live units are found; never uses synthetic baselines.
         """
         pages: List[Dict[str, str]] = []
@@ -92,12 +106,21 @@ class RealPageEngine(BaseScraperEngine):
 
         seen_units: Dict[str, ScrapedUnitPayload] = {}
 
-        async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=12.0) as client:
+        async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=10.0) as client:
+            # 1. Check for AppFolio listings (e.g. The Millennia via librettreg.appfolio.com)
+            if self.building.slug == "the-millennia" or any(
+                "appfolio" in (p.get("body") or "").lower() for p in pages
+            ):
+                appfolio_units = await self._fetch_appfolio_units(client)
+                for unit in appfolio_units:
+                    if unit.bedrooms == 2:
+                        seen_units[unit.unit_number] = unit
+
             for page in pages:
                 page_url = page.get("url") or self.building.website_url
                 body = page.get("body") or ""
 
-                # Check for SightMap widgets
+                # 2. Check for SightMap widgets
                 if "sightmap.com" in body or "sightmap.com" in page_url:
                     sightmap_units = await fetch_sightmap_units(client, body or page_url, self.building.website_url)
                     for unit in sightmap_units:
@@ -109,12 +132,12 @@ class RealPageEngine(BaseScraperEngine):
 
                 soup = BeautifulSoup(body, "html.parser")
 
-                # 1. Inspect embedded JSON / Next.js / RealPage state scripts
+                # 3. Inspect embedded JSON / Next.js / RealPage state scripts
                 for unit in self._parse_realpage_scripts(soup, page_url):
                     if unit.bedrooms == 2:
                         seen_units[unit.unit_number] = unit
 
-                # 2. Inspect DOM unit / floorplan cards
+                # 4. Inspect DOM unit / floorplan cards
                 for unit in self._parse_dom_cards(soup, page_url):
                     if unit.bedrooms == 2 and unit.unit_number not in seen_units:
                         seen_units[unit.unit_number] = unit
@@ -127,6 +150,79 @@ class RealPageEngine(BaseScraperEngine):
             )
 
         return list(seen_units.values())
+
+    async def _fetch_appfolio_units(
+        self, client: httpx.AsyncClient, property_group: str = "The Millennia"
+    ) -> List[ScrapedUnitPayload]:
+        """Query AppFolio property manager endpoint for luxury properties like The Millennia."""
+        results: List[ScrapedUnitPayload] = []
+        appfolio_url = f"https://librettreg.appfolio.com/listings?filters[property_list]={property_group}"
+        try:
+            resp = await client.get(appfolio_url, timeout=10.0)
+            if resp.status_code != 200:
+                return results
+
+            soup = BeautifulSoup(resp.text, "html.parser")
+            for item in soup.select(".listing-item"):
+                text = item.get_text(" ", strip=True)
+                if not re.search(r"\b2\s*(?:bd|bed|bedroom)\b", text, re.I):
+                    continue
+
+                addr_el = item.select_one(".js-listing-address, .listing-address, .address")
+                addr_text = addr_el.get_text(" ", strip=True) if addr_el else text
+
+                unit_match = re.search(r",\s*([0-9]{1,4}[A-Za-z]?)\s*,", addr_text) or re.search(
+                    r"(?:,\s*|\bUnit\s*|\bApt\s*#?)([0-9]{1,4}[A-Za-z]?)", addr_text
+                )
+                unit_num = sanitize_unit_number(unit_match.group(1)) if unit_match else None
+                if not unit_num or unit_num == "UNKNOWN":
+                    continue
+
+                rent = parse_currency(text)
+                if rent is None:
+                    continue
+
+                bath_match = re.search(r"\b([1-3](?:\.5)?)\s*ba(?:th)?\b", text, re.I)
+                baths = float(bath_match.group(1)) if bath_match else 2.0
+
+                sqft_match = re.search(
+                    r"(?:Square Feet\s*|sq\.?\s*ft\.?\s*|sf\s*)([0-9]{1,2},?[0-9]{3}|[7-9][0-9]{2})",
+                    text,
+                    re.I,
+                )
+                sqft = int(sqft_match.group(1).replace(",", "")) if sqft_match else None
+
+                title_el = item.select_one(".listing-title, .header, h2, h3")
+                fp_name = title_el.get_text(" ", strip=True) if title_el else "2BR Layout"
+
+                detail_link = item.select_one("a[href*='/listings/detail/']")
+                listing_url = (
+                    urljoin("https://librettreg.appfolio.com", detail_link.get("href"))
+                    if detail_link
+                    else self.building.website_url
+                )
+
+                avail_date = parse_available_date(text)
+
+                results.append(
+                    ScrapedUnitPayload(
+                        unit_number=unit_num,
+                        layout=format_layout_label(2, baths),
+                        bedrooms=2,
+                        bathrooms=baths,
+                        sqft=sqft,
+                        rent_monthly=rent,
+                        gross_rent=rent,
+                        net_effective_rent=rent,
+                        available_date=avail_date,
+                        floorplan_name=fp_name,
+                        direct_url=listing_url,
+                    )
+                )
+        except Exception as exc:
+            logger.debug("Failed parsing AppFolio listings for %s: %s", property_group, exc)
+
+        return results
 
     def _parse_realpage_scripts(
         self, soup: BeautifulSoup, page_url: str

@@ -215,6 +215,14 @@ def get_firestore_client(
     return firestore.client()
 
 
+_SIGHTMAP_UNIT_CACHE: Dict[str, List[ScrapedUnitPayload]] = {}
+
+
+def clear_sightmap_cache() -> None:
+    """Clear the in-memory SightMap unit cache for a new scraper run."""
+    _SIGHTMAP_UNIT_CACHE.clear()
+
+
 async def fetch_sightmap_units(
     client: Any,
     html_or_url: str,
@@ -223,6 +231,7 @@ async def fetch_sightmap_units(
     """
     Extract live 2BR units from an Engrain SightMap embed URL or page content.
     Handles iframe src attributes, script tag patterns, JSON embed URLs, and direct API URLs.
+    Caches parsed units by embed ID to avoid redundant HTTP requests during the same scrape run.
     """
     import json
     embed_ids: List[str] = []
@@ -247,6 +256,17 @@ async def fetch_sightmap_units(
     results: List[ScrapedUnitPayload] = []
 
     for embed_id in embed_ids:
+        if embed_id in _SIGHTMAP_UNIT_CACHE:
+            logger.debug(
+                "SightMap embed %s found in cache (%d units); skipping redundant fetch",
+                embed_id,
+                len(_SIGHTMAP_UNIT_CACHE[embed_id]),
+            )
+            for u in _SIGHTMAP_UNIT_CACHE[embed_id]:
+                results.append(u.model_copy())
+            continue
+
+        embed_units: List[ScrapedUnitPayload] = []
         embed_url = f"https://sightmap.com/embed/{embed_id}"
         try:
             r = await client.get(embed_url, timeout=12.0)
@@ -315,21 +335,23 @@ async def fetch_sightmap_units(
                 avail_date = parse_available_date(u.get("available_on"))
                 baths = fp.get("baths", 2.0)
 
-                results.append(
-                    ScrapedUnitPayload(
-                        unit_number=unit_num,
-                        layout=format_layout_label(2, baths),
-                        bedrooms=2,
-                        bathrooms=baths,
-                        sqft=sqft,
-                        rent_monthly=rent,
-                        gross_rent=rent,
-                        net_effective_rent=rent,
-                        available_date=avail_date,
-                        floorplan_name=fp.get("name"),
-                        direct_url=default_url,
-                    )
+                unit_payload = ScrapedUnitPayload(
+                    unit_number=unit_num,
+                    layout=format_layout_label(2, baths),
+                    bedrooms=2,
+                    bathrooms=baths,
+                    sqft=sqft,
+                    rent_monthly=rent,
+                    gross_rent=rent,
+                    net_effective_rent=rent,
+                    available_date=avail_date,
+                    floorplan_name=fp.get("name"),
+                    direct_url=default_url,
                 )
+                embed_units.append(unit_payload)
+                results.append(unit_payload)
+
+            _SIGHTMAP_UNIT_CACHE[embed_id] = list(embed_units)
 
         except Exception as exc:
             logger.debug("Failed parsing SightMap embed %s: %s", embed_id, exc)
@@ -538,6 +560,7 @@ def get_engine_for_building(
 __all__ = [
     "BaseScraperEngine",
     "ScrapedUnitPayload",
+    "clear_sightmap_cache",
     "fetch_sightmap_units",
     "format_layout_label",
     "get_engine_for_building",

@@ -26,9 +26,14 @@ from scraper.config import BuildingTarget, SEARCH_CRITERIA, TARGET_BUILDINGS
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
+    clear_sightmap_cache,
     get_engine_for_building,
     get_firestore_client,
 )
+try:
+    from google.cloud.firestore_v1.base_query import FieldFilter
+except ImportError:
+    FieldFilter = None
 from scraper.notifier import (
     DiffEventType,
     EmailNotifier,
@@ -129,7 +134,12 @@ def ingest_building_units_to_firestore(
     # for this building in the current run, preventing transient portal outages from
     # wiping active listings.
     if len(scraped_units) >= 1:
-        existing_query = units_col.where("building_slug", "==", building.slug).stream()
+        if FieldFilter is not None:
+            existing_query = units_col.where(
+                filter=FieldFilter("building_slug", "==", building.slug)
+            ).stream()
+        else:
+            existing_query = units_col.where("building_slug", "==", building.slug).stream()
         deactivated_count = 0
         for existing_doc in existing_query:
             if existing_doc.id not in active_doc_ids:
@@ -168,6 +178,8 @@ async def run_all_scrapers(
     Orchestrate scraping, diff-detection, Firestore persistence, and webhook
     notifications across all configured Westchester luxury properties.
     """
+    clear_sightmap_cache()
+
     targets: List[BuildingTarget] = [
         b
         for slug, b in TARGET_BUILDINGS.items()

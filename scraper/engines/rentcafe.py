@@ -14,8 +14,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 import httpx
@@ -36,13 +36,16 @@ DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36"
+        "Chrome/124.0.0.0 Safari/537.36"
     ),
     "Accept": (
         "text/html,application/xhtml+xml,application/xml;q=0.9,"
-        "application/json;q=0.8,*/*;q=0.7"
+        "image/avif,image/webp,*/*;q=0.8"
     ),
     "Accept-Language": "en-US,en;q=0.9",
+    "Sec-Ch-Ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+    "Sec-Ch-Ua-Mobile": "?0",
+    "Sec-Ch-Ua-Platform": '"Windows"',
 }
 
 
@@ -61,6 +64,7 @@ class RentCafeEngine(BaseScraperEngine):
         "",
         "floorplans/",
         "floorplans",
+        "floor-plans",
         "sightmap/",
         "availableunits.aspx",
         "floorplans.aspx",
@@ -69,18 +73,38 @@ class RentCafeEngine(BaseScraperEngine):
     async def fetch_raw(self) -> Dict[str, Any]:
         """
         Query candidate RentCafe availability endpoints using `httpx.AsyncClient`.
+        Resolves candidate paths against domain root to prevent duplicate concatenation.
         Collects HTML/JSON bodies that return HTTP 200.
         """
-        base_url = self.building.website_url.rstrip("/") + "/"
+        parsed = urlparse(self.building.website_url)
+        domain_root = f"{parsed.scheme}://{parsed.netloc}"
+
+        candidate_urls: List[str] = []
+        seen_urls: Set[str] = set()
+
+        # Always start with website_url
+        seen_urls.add(self.building.website_url)
+        candidate_urls.append(self.building.website_url)
+
+        for rel_path in self.CANDIDATE_PATHS:
+            if not rel_path:
+                continue
+            target_url = urljoin(f"{domain_root}/", rel_path.lstrip("/"))
+            if target_url not in seen_urls:
+                seen_urls.add(target_url)
+                candidate_urls.append(target_url)
+
         pages: List[Dict[str, str]] = []
 
+        headers = dict(DEFAULT_HEADERS)
+        headers["Referer"] = f"{domain_root}/"
+
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=headers,
             follow_redirects=True,
-            timeout=12.0,
+            timeout=10.0,
         ) as client:
-            for rel_path in self.CANDIDATE_PATHS:
-                target_url = urljoin(base_url, rel_path)
+            for target_url in candidate_urls:
                 try:
                     resp = await client.get(target_url)
                     if resp.status_code == 200 and resp.text:

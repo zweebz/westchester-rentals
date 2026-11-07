@@ -407,6 +407,314 @@ class EmailNotifier:
 """
         return html
 
+    def build_digest_subject(self, events: List[UnitDiffEvent]) -> str:
+        """Build subject line for consolidated digest email."""
+        actionable = [ev for ev in events if ev.should_notify]
+        target_matches = [
+            ev for ev in actionable if ev.in_target_april_window or "TARGET_WINDOW_MATCH" in ev.events
+        ]
+        price_drops = [ev for ev in actionable if "PRICE_DROP" in ev.events]
+
+        if target_matches:
+            return (
+                f"🎯 [Target Window Match] Westchester Rentals Digest: "
+                f"{len(target_matches)} April 2027 Unit(s) Found ({len(actionable)} Total)"
+            )
+        elif price_drops:
+            return (
+                f"📉 [Price Drop Alert] Westchester Rentals Digest: "
+                f"{len(price_drops)} Price Drop(s) Detected ({len(actionable)} Total 2BRs)"
+            )
+        else:
+            return (
+                f"🏠 [Inventory Update] Westchester Rentals Digest: "
+                f"{len(actionable)} Active 2BR Units Available"
+            )
+
+    def build_digest_plain_text(self, events: List[UnitDiffEvent]) -> str:
+        """Construct plain-text fallback representation of the consolidated digest."""
+        actionable = [ev for ev in events if ev.should_notify]
+        target_matches = [
+            ev for ev in actionable if ev.in_target_april_window or "TARGET_WINDOW_MATCH" in ev.events
+        ]
+        price_drops = [ev for ev in actionable if "PRICE_DROP" in ev.events]
+
+        lines = [
+            "=" * 70,
+            "WESTCHESTER LUXURY RENTALS — 2BR INVENTORY DIGEST",
+            "=" * 70,
+            f"Total Units:          {len(actionable)}",
+            f"April 2027 Matches:   {len(target_matches)}",
+            f"Price Drops:          {len(price_drops)}",
+            "-" * 70,
+        ]
+
+        if target_matches:
+            lines.append("🎯 TARGET MOVE-IN WINDOW MATCHES (APRIL 15 – 30, 2027):")
+            for ev in target_matches:
+                b, u = ev.building, ev.unit
+                rent = f"${u.rent_monthly:,.0f}/mo" if u.rent_monthly else "Call for Rent"
+                lines.append(
+                    f"  * {b.name} Unit #{u.unit_number} ({u.layout}) - {rent} | "
+                    f"Avail: {u.available_date} | {u.direct_url}"
+                )
+            lines.append("-" * 70)
+
+        lines.append("ALL 2BR UNITS IN CURRENT RUN:")
+        for ev in actionable:
+            b, u = ev.building, ev.unit
+            rent = f"${u.rent_monthly:,.0f}/mo" if u.rent_monthly else "Call for Rent"
+            if "PRICE_DROP" in ev.events and ev.previous_rent and u.rent_monthly:
+                delta = ev.previous_rent - u.rent_monthly
+                rent += f" [PRICE DROP: was ${ev.previous_rent:,.0f}/mo (-${delta:,.0f})]"
+
+            sqft_str = f"{u.sqft:,} sq ft" if u.sqft else "N/A"
+            avail_str = str(u.available_date) if u.available_date else "Available Now"
+            transit = f"{b.walk_time_minutes}m walk to {b.station} ({b.line}) -> {b.peak_commute_minutes}m GCT"
+
+            lines.append(
+                f"\n[{b.name} - #{u.unit_number}] {u.layout} ({u.floorplan_name or '2BR'})\n"
+                f"  Rent:        {rent}\n"
+                f"  SqFt:        {sqft_str}\n"
+                f"  Available:   {avail_str}\n"
+                f"  Transit:     {transit}\n"
+                f"  Link:        {u.direct_url}"
+            )
+
+        lines.extend(["\n" + "=" * 70, "Target criteria: 2BR | April 15-30, 2027 | 2 Cats Allowed | Metro-North Transit"])
+        return "\n".join(lines)
+
+    def build_digest_html(self, events: List[UnitDiffEvent]) -> str:
+        """Construct a responsive, luxury-styled HTML email digest containing all unit events."""
+        actionable = [ev for ev in events if ev.should_notify]
+        target_matches = [
+            ev for ev in actionable if ev.in_target_april_window or "TARGET_WINDOW_MATCH" in ev.events
+        ]
+        price_drops = [ev for ev in actionable if "PRICE_DROP" in ev.events]
+
+        # Top target banner
+        target_banner_html = ""
+        if target_matches:
+            target_banner_html = f"""
+            <div style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); color: #ffffff; padding: 14px 20px; text-align: center; font-weight: bold; font-size: 14px; letter-spacing: 0.5px; text-transform: uppercase;">
+              🎯 {len(target_matches)} Target Move-In Window Match(es): April 15 – 30, 2027
+            </div>
+            """
+
+        # Generate cards for each unit
+        cards_html_list: List[str] = []
+        for ev in actionable:
+            b = ev.building
+            u = ev.unit
+            is_target = ev.in_target_april_window or "TARGET_WINDOW_MATCH" in ev.events
+            is_drop = "PRICE_DROP" in ev.events
+
+            rent_str = f"${u.rent_monthly:,.0f} <span style=\"font-size: 13px; color: #64748b; font-weight: normal;\">/ mo</span>" if u.rent_monthly else "Call for Rent"
+            
+            price_drop_badge = ""
+            if is_drop and ev.previous_rent and u.rent_monthly:
+                delta = ev.previous_rent - u.rent_monthly
+                price_drop_badge = f"""
+                <span style="background-color: #fef2f2; border: 1px solid #fecaca; color: #dc2626; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; margin-left: 6px;">
+                  📉 -${delta:,.0f}
+                </span>
+                """
+
+            badge_html = ""
+            border_color = "#e2e8f0"
+            if is_target:
+                border_color = "#10b981"
+                badge_html = """
+                <span style="background-color: #d1fae5; color: #065f46; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 9999px; text-transform: uppercase; border: 1px solid #a7f3d0;">
+                  🎯 Target Window
+                </span>
+                """
+            elif is_drop:
+                border_color = "#ef4444"
+                badge_html = """
+                <span style="background-color: #fee2e2; color: #991b1b; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 9999px; text-transform: uppercase; border: 1px solid #fecaca;">
+                  📉 Price Drop
+                </span>
+                """
+            else:
+                badge_html = """
+                <span style="background-color: #e0e7ff; color: #3730a3; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 9999px; text-transform: uppercase; border: 1px solid #c7d2fe;">
+                  🏠 Active 2BR
+                </span>
+                """
+
+            sqft_str = f"{u.sqft:,} sq ft" if u.sqft else "N/A"
+            avail_str = u.available_date.strftime("%b %d, %Y") if u.available_date else "Available Now"
+            transit_str = f"{b.walk_time_minutes}m walk to {b.station} ({b.line}) &bull; {b.peak_commute_minutes}m GCT"
+
+            card_html = f"""
+            <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border-radius: 10px; border: 1px solid {border_color}; margin-bottom: 14px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+              <tr>
+                <td style="padding: 16px 20px;">
+                  <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0">
+                    <tr>
+                      <td valign="top">
+                        <div style="margin-bottom: 6px;">
+                          {badge_html}
+                          <span style="font-size: 12px; color: #64748b; font-weight: 600; margin-left: 6px;">{b.city}, NY</span>
+                        </div>
+                        <h2 style="margin: 0 0 2px 0; font-size: 18px; font-weight: 700; color: #0f172a;">
+                          {b.name} &bull; Unit #{u.unit_number}
+                        </h2>
+                        <div style="font-size: 13px; color: #475569; margin-bottom: 8px;">
+                          {u.layout} {f"&bull; {u.floorplan_name}" if u.floorplan_name else ""} &bull; {sqft_str}
+                        </div>
+                        <div style="font-size: 12px; color: #64748b;">
+                          🚆 {transit_str}
+                        </div>
+                      </td>
+                      <td align="right" valign="top" style="white-space: nowrap; padding-left: 14px;">
+                        <div style="font-size: 20px; font-weight: 800; color: #0f172a;">
+                          {rent_str} {price_drop_badge}
+                        </div>
+                        <div style="font-size: 12px; color: #059669; font-weight: 600; margin-top: 4px;">
+                          📅 {avail_str}
+                        </div>
+                        <div style="margin-top: 10px;">
+                          <a href="{u.direct_url}" target="_blank" style="display: inline-block; background-color: #0f172a; color: #ffffff; text-decoration: none; font-size: 12px; font-weight: 600; padding: 6px 14px; border-radius: 6px;">
+                            View Listing &rarr;
+                          </a>
+                        </div>
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+            """
+            cards_html_list.append(card_html)
+
+        all_cards_rendered = "\n".join(cards_html_list)
+
+        html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Westchester Rentals 2BR Inventory Digest</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9; padding: 24px 12px;">
+    <tr>
+      <td align="center">
+        <!-- Main Card Container -->
+        <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 660px; background-color: #ffffff; border-radius: 14px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);">
+          
+          {target_banner_html}
+
+          <!-- Header -->
+          <tr>
+            <td style="padding: 24px 28px 16px 28px; background-color: #0f172a; color: #ffffff;">
+              <h1 style="margin: 0 0 6px 0; font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">
+                Westchester Luxury Rentals &bull; 2BR Digest
+              </h1>
+              <p style="margin: 0; font-size: 13px; color: #94a3b8;">
+                Automated inventory scan for Zachary &amp; Ima &bull; April 2027 Move-In Tracker
+              </p>
+            </td>
+          </tr>
+
+          <!-- Metrics Bar -->
+          <tr>
+            <td style="padding: 14px 28px; background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+              <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td align="center" style="border-right: 1px solid #e2e8f0; padding: 0 8px;">
+                    <div style="font-size: 20px; font-weight: 800; color: #0f172a;">{len(actionable)}</div>
+                    <div style="font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 600;">Active 2BRs</div>
+                  </td>
+                  <td align="center" style="border-right: 1px solid #e2e8f0; padding: 0 8px;">
+                    <div style="font-size: 20px; font-weight: 800; color: #059669;">{len(target_matches)}</div>
+                    <div style="font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 600;">April Matches</div>
+                  </td>
+                  <td align="center" style="padding: 0 8px;">
+                    <div style="font-size: 20px; font-weight: 800; color: #dc2626;">{len(price_drops)}</div>
+                    <div style="font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 600;">Price Drops</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Listings Body -->
+          <tr>
+            <td style="padding: 20px 24px; background-color: #f8fafc;">
+              {all_cards_rendered}
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding: 16px 28px; background-color: #ffffff; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; text-align: center;">
+              Criteria: 2 Bedrooms &bull; Target Move-In: April 15 – 30, 2027 &bull; 2 Cats Allowed &bull; Metro-North Proximity
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+        return html
+
+    def build_digest_mime_message(
+        self,
+        events: List[UnitDiffEvent],
+        recipient: str,
+    ) -> MIMEMultipart:
+        """Construct the MIME multipart/alternative digest message for a recipient."""
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = self.build_digest_subject(events)
+        msg["From"] = f"Westchester Rentals Tracker <{self.smtp_user}>"
+        msg["To"] = recipient
+
+        part_plain = MIMEText(self.build_digest_plain_text(events), "plain", "utf-8")
+        part_html = MIMEText(self.build_digest_html(events), "html", "utf-8")
+
+        msg.attach(part_plain)
+        msg.attach(part_html)
+        return msg
+
+    def send_digest_email_sync(
+        self,
+        events: List[UnitDiffEvent],
+        recipient: str,
+    ) -> bool:
+        """
+        Synchronously connect via SMTP + STARTTLS on port 587 and dispatch the consolidated digest.
+        """
+        if not self.is_configured:
+            logger.warning(
+                "Cannot send digest email to %s: SMTP credentials are not fully configured "
+                "(host=%s, user=%s, pass_set=%s).",
+                recipient,
+                self.smtp_host,
+                self.smtp_user,
+                bool(self.smtp_pass),
+            )
+            return False
+
+        msg = self.build_digest_mime_message(events, recipient)
+        try:
+            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=20) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(self.smtp_user, self.smtp_pass)
+                server.send_message(msg, from_addr=self.smtp_user, to_addrs=[recipient])
+            logger.info("Successfully dispatched consolidated digest email to %s", recipient)
+            return True
+        except Exception as exc:
+            logger.error("Failed to send digest email to %s via SMTP: %s", recipient, exc)
+            return False
+
     def build_mime_message(
         self,
         event: UnitDiffEvent,
@@ -512,30 +820,44 @@ class EmailNotifier:
         dry_run: bool = False,
     ) -> int:
         """
-        Iterate over actionable unit diff events and dispatch styled HTML email
-        alerts to all recipients with 0.5-second pacing.
+        Consolidate actionable unit diff events into a single digest email per recipient
+        with 0.5-second pacing between recipients.
         """
         actionable = [ev for ev in events if ev.should_notify]
         if not actionable:
             return 0
 
+        recipients = self.alert_recipients
+        if not recipients:
+            logger.warning("No ALERT_RECIPIENTS configured; skipping email digest dispatch.")
+            return 0
+
         if dry_run:
-            total_would_send = len(actionable) * len(self.alert_recipients)
             logger.info(
-                "[DRY-RUN] Would dispatch %d email alert(s) across %d diff event(s) to %s",
-                total_would_send,
+                "[DRY-RUN] Would dispatch 1 consolidated digest email (%d unit event(s)) to %d recipient(s): %s",
                 len(actionable),
-                ", ".join(self.alert_recipients),
+                len(recipients),
+                ", ".join(recipients),
             )
-            return total_would_send
+            return len(recipients)
+
+        if not self.is_configured:
+            logger.warning(
+                "SMTP credentials not fully configured; skipping email digest for %d unit event(s).",
+                len(actionable),
+            )
+            return 0
 
         total_dispatched = 0
-        for idx, event in enumerate(actionable):
+        for idx, recipient in enumerate(recipients):
             if idx > 0 and self.pacing_delay_seconds > 0:
                 await asyncio.sleep(self.pacing_delay_seconds)
 
-            sent = await self.dispatch_event(event, dry_run=False)
-            total_dispatched += sent
+            success = await asyncio.to_thread(
+                self.send_digest_email_sync, actionable, recipient
+            )
+            if success:
+                total_dispatched += 1
 
         return total_dispatched
 

@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 import httpx
@@ -20,6 +20,7 @@ import httpx
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
+    fetch_sightmap_units,
     format_layout_label,
     parse_available_date,
     parse_currency,
@@ -35,23 +36,37 @@ class BozzutoEngine(BaseScraperEngine):
 
     engine_name: str = "bozzuto"
 
-    CANDIDATE_PATHS = ("floor-plans/", "floorplans", "available-apartments", "")
+    CANDIDATE_PATHS = ("", "floor-plans/", "floorplans", "available-apartments")
 
     async def fetch_raw(self) -> Dict[str, Any]:
-        base_url = self.building.website_url.rstrip("/") + "/"
+        parsed = urlparse(self.building.website_url)
+        domain_root = f"{parsed.scheme}://{parsed.netloc}"
+
+        candidate_urls: List[str] = []
+        seen_urls: Set[str] = set()
+
+        seen_urls.add(self.building.website_url)
+        candidate_urls.append(self.building.website_url)
+
+        for rel_path in self.CANDIDATE_PATHS:
+            if not rel_path:
+                continue
+            target_url = urljoin(f"{domain_root}/", rel_path.lstrip("/"))
+            if target_url not in seen_urls:
+                seen_urls.add(target_url)
+                candidate_urls.append(target_url)
+
         pages: List[Dict[str, str]] = []
 
+        headers = dict(DEFAULT_HEADERS)
+        headers["Referer"] = f"{domain_root}/"
+
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=headers,
             follow_redirects=True,
-            timeout=12.0,
+            timeout=10.0,
         ) as client:
-            for rel_path in self.CANDIDATE_PATHS:
-                target_url = (
-                    self.building.website_url
-                    if rel_path == ""
-                    else urljoin(base_url, rel_path)
-                )
+            for target_url in candidate_urls:
                 try:
                     resp = await client.get(target_url)
                     if resp.status_code == 200 and resp.text:
@@ -72,6 +87,22 @@ class BozzutoEngine(BaseScraperEngine):
 
         seen_units: Dict[str, ScrapedUnitPayload] = {}
 
+        # 1. Check for SightMap embeds (e.g. Two Clinton Park sightmap.com/embed/5evekk5nvqo)
+        async with httpx.AsyncClient(
+            headers=DEFAULT_HEADERS, follow_redirects=True, timeout=10.0
+        ) as client:
+            for page in pages:
+                page_url = page.get("url") or self.building.website_url
+                body = page.get("body") or ""
+                if "sightmap.com" in body or "sightmap.com" in page_url:
+                    sightmap_units = await fetch_sightmap_units(
+                        client, body or page_url, self.building.website_url
+                    )
+                    for unit in sightmap_units:
+                        if unit.bedrooms == 2:
+                            seen_units[unit.unit_number] = unit
+
+        # 2. Parse Bozzuto DOM floor plan cards
         for page in pages:
             page_url = page.get("url") or self.building.website_url
             body = page.get("body") or ""
@@ -92,6 +123,9 @@ class BozzutoEngine(BaseScraperEngine):
                 unit_num = sanitize_unit_number(title_el.get_text(" ", strip=True))
                 rent = parse_currency(text)
                 if not unit_num or unit_num == "UNKNOWN" or rent is None:
+                    continue
+
+                if unit_num in seen_units:
                     continue
 
                 sqft_match = re.search(

@@ -29,7 +29,9 @@ westchester-rentals/
 │   ├── app/                         # Next.js App Router
 │   │   ├── globals.css              # Tailwind CSS v4 variables and custom styles
 │   │   ├── layout.tsx               # Root layout
-│   │   └── page.tsx                 # Real-time dashboard, interactive filters & unit tracker
+│   │   ├── page.tsx                 # Real-time dashboard, interactive filters & unit tracker
+│   │   └── tour/
+│   │       └── [unitId]/            # Mobile touch-first walkthrough scorecard route
 │   ├── components/                  # React UI components
 │   │   ├── FilterBar.tsx            # Multi-city, line, walk-time slider & April window toggle
 │   │   ├── BuildingCard.tsx         # Commute badges, pet policy, fees, and unit counts
@@ -39,7 +41,9 @@ westchester-rentals/
 │   ├── data/
 │   │   └── seed-buildings.ts        # 11 target luxury buildings schema and transit specs
 │   ├── lib/
-│   │   └── firebase.ts              # Client-side typed Firebase/Firestore initialization
+│   │   ├── firebase.ts              # Client-side typed Firebase/Firestore initialization
+│   │   ├── pricing.ts               # Sort comparators, net effective calculations, tie-breakers
+│   │   └── scoring.ts               # 100-point rubric, veto gates, consensus tier engine
 │   ├── scripts/
 │   │   └── seed-firestore.ts        # Standalone Firestore seeder (npx tsx src/scripts/seed-firestore.ts)
 │   └── types/
@@ -63,7 +67,9 @@ westchester-rentals/
 ## 3. Environment Variable & Secret Architecture
 
 ### Local Development (`.env.local`)
+
 Create `.env.local` in the project root:
+
 ```env
 # Client-Side Firebase Configuration (Next.js Dashboard)
 NEXT_PUBLIC_FIREBASE_API_KEY=your-api-key
@@ -91,7 +97,9 @@ TELEGRAM_CHAT_ID=
 ```
 
 ### GitHub Actions CI/CD Secrets
+
 Configured in GitHub repository secrets for the 6-hour automated scraper cron (`.github/workflows/scrape_cron.yml`):
+
 - `GCP_SERVICE_ACCOUNT_KEY`: Base64-encoded or raw JSON Google Cloud service account key with Firestore read/write permissions.
 - `SMTP_USER`: Gmail / SMTP sender username (`zachary.zweibel@gmail.com`).
 - `SMTP_PASS`: 16-character Google App Password (never use personal password).
@@ -109,8 +117,9 @@ Configured in GitHub repository secrets for the 6-hour automated scraper cron (`
 The scraper pipeline orchestrates 11 luxury properties across Westchester County via specialized engines subclassed from `BaseScraperEngine` (`scraper/engines/__init__.py`).
 
 ### Target Building & Engine Registry
+
 | Building Slug | Property Name | City | Engine Type | Transit & Line | Walk / Express GCT |
-| :--- | :--- | :--- | :--- | :--- | :--- |
+| --- | --- | --- | --- | --- | --- |
 | `360-huguenot` | 360 Huguenot | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 5m walk / 33m GCT |
 | `stella-new-rochelle` | Stella | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
 | `the-leaf-new-rochelle` | The Leaf | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
@@ -124,12 +133,15 @@ The scraper pipeline orchestrates 11 luxury properties across Westchester County
 | `the-mason-mamaroneck` | The Mason Mamaroneck | Mamaroneck | `RealPageEngine` | Mamaroneck (New Haven) | 8m walk / 38m GCT |
 
 ### Engrain SightMap REST API Ingestion (`fetch_sightmap_units`)
+
 Many luxury communities (e.g. 360 Huguenot, Stella, The Millennia) embed interactive Engrain SightMap floor plans. `fetch_sightmap_units`:
+
 1. Detects SightMap embed IDs via iframe `src`, script tags, or JSON configuration strings (`sightmap.com/embed/<id>`).
 2. Retrieves the runtime configuration from `window.__APP_CONFIG__` to resolve the direct REST API endpoint (`https://sightmap.com/app/api/v1/...`).
 3. Fetches live floorplans and unit arrays directly from the API, filtering strictly to 2-bedroom floorplans (`bedroom_count == 2`), and normalizes unit pricing, square footage, and availability dates.
 
 ### Date Normalization Guardrail (`parse_available_date`)
+
 - Tokens indicating immediate availability (`"Available Now"`, `"Immediate"`, `"Now"`, `"Vacant"`, empty, or null) are normalized to **today's date** (`date.today()`), guaranteeing they are recognized as active current inventory without falsely triggering the April 2027 window alert.
 - ISO 8601 timestamps, textual month formats (`"May 1, 2027"`, `"04/20/2027"`), and standard date representations are resiliently parsed.
 
@@ -140,22 +152,26 @@ Many luxury communities (e.g. 360 Huguenot, Stella, The Millennia) embed interac
 The orchestration runner (`scraper/runner.py`) tracks state transitions between scrape runs by querying Firestore and dispatching rich HTML notifications.
 
 ### Diff Event Classification
+
 1. `IS_NEW`: Listing is newly discovered in Firestore or was previously marked `is_active = False`.
 2. `PRICE_DROP`: Listing's `rent_monthly` is lower than the recorded `previous_rent` in Firestore.
-3. `TARGET_WINDOW_MATCH`: Listing's `available_date` falls squarely inside **April 15 – April 30, 2027** (`SEARCH_CRITERIA.move_in_window_start` to `move_in_window_end`).
+3. `TARGET_WINDOW_MATCH`: Listing's `available_date` falls squarely inside **April 15 - April 30, 2027** (`SEARCH_CRITERIA.move_in_window_start` to `move_in_window_end`).
 
 ### Dual-Recipient SMTP Email Dispatcher (`EmailNotifier`)
+
 Dispatches branded, responsive HTML alert cards to both **Zachary** (`zachary.zweibel@gmail.com`) and **Ima** (`iottoduring@gmail.com`) using Python's standard library `smtplib`:
+
 - **Connection**: SMTP with `STARTTLS` over port `587` (`smtp.gmail.com`).
 - **Pacing Delay**: Enforces a strict **0.5-second pacing delay** between outgoing messages (`EMAIL_PACING_DELAY_SECONDS = 0.5`) to eliminate provider throttling.
 - **Visual Design**:
-  - Prominent emerald gradient banner (`#059669` -> `#10b981`) highlighting `🎯 Target Move-In Window Match: April 15 – 30, 2027`.
-  - Crimson price drop badge with exact reduction amount (`📉 Price Drop: was $X/mo (-$Y)`).
+  - Prominent emerald gradient banner (`#059669` -> `#10b981`) highlighting `Target Move-In Window Match: April 15 - 30, 2027`.
+  - Crimson price drop badge with exact reduction amount (`Price Drop: was $X/mo (-$Y)`).
   - Transit cards detailing walking minutes, Metro-North line, and peak express commute time to Grand Central Terminal.
   - Call-to-action button linking directly to the building's floorplan/application URL (`direct_url`).
   - High-deliverability MIME `multipart/alternative` structure containing both clean HTML and plaintext fallback.
 
 ### Secondary Webhook Dispatcher (`WebhookNotifier`)
+
 Dispatches formatted Discord embed cards and Telegram HTML notifications with 0.5-second pacing between webhook calls to prevent HTTP 429 rate limits.
 
 ---
@@ -163,11 +179,14 @@ Dispatches formatted Discord embed cards and Telegram HTML notifications with 0.
 ## 6. Firestore Data Model & Dual Review Preservation
 
 ### Collections
+
 1. **`buildings` Collection**: Document ID is `building.slug` (e.g. `360-huguenot`). Seeded via `npx tsx src/scripts/seed-firestore.ts`.
 2. **`units` Collection**: Deterministic Document ID is `{building_slug}_{unit_number}` (e.g. `360-huguenot_4B`).
 
 ### Dual-Reviewer Evaluation Model
+
 Zach and Ima maintain independent evaluations on any 2BR unit:
+
 ```typescript
 interface Unit {
   id: string;                         // "{building_slug}_{unit_number}"
@@ -184,6 +203,7 @@ interface Unit {
   available_date: string | null;      // ISO string "YYYY-MM-DD"
   is_active: boolean;
   direct_url: string;
+  dualEvaluation?: DualEvaluation;
   evaluations?: {
     zach?: ReviewerEvaluation;
     ima?: ReviewerEvaluation;
@@ -199,7 +219,7 @@ interface ReviewerEvaluation {
 ```
 
 > [!CRITICAL]
-> **Dual Review Preservation Rule**: When the automated scraper updates units via `doc_ref.set(payload, merge=True)`, the upsert payload **must strictly omit or pop the `evaluations` key** (`payload.pop("evaluations", None)`). Existing reviews, ratings, and notes submitted by Zach and Ima must never be overwritten or erased by automated scraping passes.
+> **Dual Review Preservation Rule**: When the automated scraper updates units via `doc_ref.set(payload, merge=True)`, the upsert payload **must strictly omit or pop the `evaluations` and `dualEvaluation` keys** (`payload.pop("evaluations", None)`, `payload.pop("dualEvaluation", None)`). Existing reviews, ratings, and notes submitted by Zach and Ima must never be overwritten or erased by automated scraping passes.
 
 ---
 
@@ -216,3 +236,25 @@ interface ReviewerEvaluation {
    - Single building isolation: `python -m scraper.runner --building <slug> --dry-run`.
 4. **Desktop Launcher Convenience**:
    - `start-dev.bat` provides one-click startup: boots Next.js on `localhost:3000` and automatically opens Google Chrome.
+
+---
+
+## 8. Automatic Git Commit & Version Control Protocol
+
+### Default Commit-on-Completion Policy
+Unless the user explicitly states otherwise (e.g., "do not commit", "draft only", "hold commits", "wip"), the AI agent must automatically stage and commit all modified, created, and deleted files upon completing a task or feature.
+
+### Execution Guardrails
+1. **Pre-Commit Verification**: Run verification commands (`npx tsc --noEmit` and `npm run build` for Next.js; `python -m scraper.runner --dry-run` for scraper changes) before committing. Never commit broken builds, unresolved merge conflicts, or failing type checks.
+2. **Conventional Commit Semantics**: Write clear, descriptive commit messages matching standard conventions:
+   - `feat:` New features, scoring rubrics, components, routes, or scrapers
+   - `fix:` Bug fixes, calculation adjustments, parsing corrections
+   - `refactor:` Code restructuring without logic or UI changes
+   - `perf:` Performance improvements or query optimizations
+   - `docs:` Documentation, plan artifacts, or walkthrough logs
+   - `chore:` Dependency bumps, environment configs, or build scripts
+3. **Zero-Secret Staging Filter**: Never stage or commit sensitive configuration files or keys:
+   - `.env.local`
+   - `scraper/serviceAccountKey.json`
+   - Any token, password, or credential file
+4. **Clean Status Reporting**: Report the committed SHA hash and commit message in the response summary after the commit executes.

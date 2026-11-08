@@ -1,16 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import {
+  AlertTriangle,
   Calendar,
+  Clock,
   ExternalLink,
   Maximize2,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Star,
 } from "lucide-react";
 import { getMunicipalityTheme } from "@/lib/colors";
 import {
   getUnitPricePerSqFt,
   getUnitEstTotalWithFees,
 } from "@/lib/pricing";
+import { calculateReviewerTotal } from "@/lib/scoring";
 import type { Building, Unit } from "@/types/database";
 
 interface UnitCardProps {
@@ -29,9 +36,28 @@ export function UnitCard({ unit, building }: UnitCardProps) {
   const estTotalWithFees = getUnitEstTotalWithFees(unit, building);
   const theme = getMunicipalityTheme(building?.city);
 
+  const dualEval = unit.dualEvaluation;
+  const isVetoed = Boolean(dualEval?.vetoTriggered);
+  const isConsensusReady =
+    !isVetoed &&
+    dualEval?.status === "consensus_ready" &&
+    dualEval.compositeScore != null;
+  const isSingleCompleted = !isVetoed && dualEval?.status === "single_completed";
+
+  const singleScore = isSingleCompleted
+    ? calculateReviewerTotal(dualEval.reviewer1) ||
+      calculateReviewerTotal(dualEval.reviewer2)
+    : null;
+
   return (
     <article
-      className={`group flex flex-col justify-between rounded-xl border ${theme.borderSubtle} bg-slate-900/85 p-3.5 shadow-sm transition hover:${theme.border} hover:bg-slate-900`}
+      className={`group flex flex-col justify-between rounded-xl border ${
+        isVetoed
+          ? "border-rose-900/60 bg-rose-950/20"
+          : isConsensusReady && dualEval.tier === "Top Contender"
+          ? "border-emerald-500/40 bg-slate-900/90 shadow-emerald-950/20 shadow-lg"
+          : `${theme.borderSubtle} bg-slate-900/85`
+      } p-3.5 shadow-sm transition hover:${theme.border} hover:bg-slate-900`}
     >
       <div>
         {/* Top Header: Municipality Pill, April Badge & Direct Link */}
@@ -102,6 +128,87 @@ export function UnitCard({ unit, building }: UnitCardProps) {
             {unit.available_date ?? "Immediate"}
           </strong>
         </div>
+
+        {/* Evaluation Scorecard Pill & Consensus Status */}
+        <div className="mt-3">
+          {isVetoed ? (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-950/40 p-2 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-rose-300">
+                <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                <span>Disqualified (Veto Tripped)</span>
+              </div>
+              {dualEval?.vetoReason && (
+                <p className="mt-1 text-[11px] text-rose-200/80 line-clamp-1" title={dualEval.vetoReason}>
+                  {dualEval.vetoReason}
+                </p>
+              )}
+            </div>
+          ) : isConsensusReady ? (
+            <div
+              className={`rounded-lg border p-2 text-xs ${
+                dualEval.tier === "Top Contender"
+                  ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-200"
+                  : dualEval.tier === "Solid Backup"
+                  ? "border-sky-500/40 bg-sky-950/30 text-sky-200"
+                  : dualEval.tier === "Split Decision"
+                  ? "border-amber-500/40 bg-amber-950/30 text-amber-200"
+                  : "border-slate-700 bg-slate-900/60 text-slate-300"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  {dualEval.tier === "Top Contender" && (
+                    <Star className="h-3.5 w-3.5 fill-emerald-400 text-emerald-400" />
+                  )}
+                  {dualEval.tier === "Solid Backup" && (
+                    <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
+                  )}
+                  {dualEval.tier === "Split Decision" && (
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                  )}
+                  {dualEval.tier}
+                </span>
+
+                <span className="font-mono font-bold text-sm">
+                  {dualEval.compositeScore?.toFixed(1)}/100
+                </span>
+              </div>
+
+              <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+                <span>Mutual Consensus</span>
+                <span
+                  className={`font-medium ${
+                    (dualEval.divergenceDelta ?? 0) <= 8
+                      ? "text-emerald-400"
+                      : "text-amber-400"
+                  }`}
+                >
+                  Δ {dualEval.divergenceDelta?.toFixed(1)} pts
+                </span>
+              </div>
+            </div>
+          ) : isSingleCompleted ? (
+            <div className="rounded-lg border border-indigo-500/30 bg-indigo-950/25 p-2 text-xs">
+              <div className="flex items-center justify-between gap-1 text-indigo-200">
+                <span className="inline-flex items-center gap-1 font-medium">
+                  <Clock className="h-3.5 w-3.5 text-indigo-400" />
+                  {dualEval.pendingReviewer === "Ima" ? "Zach" : "Ima"} Scored (
+                  {singleScore}/100)
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-indigo-300/80">
+                Awaiting {dualEval.pendingReviewer}&apos;s Walkthrough
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-2 text-xs text-slate-400">
+              <div className="flex items-center justify-between">
+                <span>Tour Scorecard</span>
+                <span className="text-[10px] text-slate-500">Unrated</span>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Pricing & Fees Footer */}
@@ -146,6 +253,21 @@ export function UnitCard({ unit, building }: UnitCardProps) {
             🎁 {unit.concession_notes}
           </div>
         )}
+
+        {/* Dedicated Mobile Tour Walkthrough Action Button */}
+        <div className="mt-3">
+          <Link
+            href={`/tour/${unit.id}`}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-sky-500/60 hover:bg-sky-600/20 hover:text-white"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+            {isConsensusReady
+              ? "View Tour Scorecard"
+              : isSingleCompleted
+              ? "Complete Tour Review"
+              : "Launch Tour Walkthrough"}
+          </Link>
+        </div>
       </div>
     </article>
   );

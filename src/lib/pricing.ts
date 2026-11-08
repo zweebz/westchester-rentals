@@ -1,6 +1,9 @@
 import type { Building, Unit, UnitSortOption } from "@/types/database";
+import { calculateReviewerTotal } from "@/lib/scoring";
 
 export const SORT_OPTIONS: { label: string; value: UnitSortOption }[] = [
+  { label: "Scorecard: Highest Composite", value: "composite_desc" },
+  { label: "Scorecard: Lowest Divergence (Δ)", value: "delta_asc" },
   { label: "Gross Rent: Low to High", value: "rent_asc" },
   { label: "Gross Rent: High to Low", value: "rent_desc" },
   { label: "Est Total w/ Fees: Low to High", value: "total_fees_asc" },
@@ -97,6 +100,19 @@ export function formatPricePerSqFt(value: number | null | undefined): string | n
 }
 
 /**
+ * Helper to retrieve a single reviewer's score from a unit's dualEvaluation.
+ */
+function getSingleCompletedScore(unit: Unit): number | null {
+  const evalData = unit.dualEvaluation;
+  if (!evalData) return null;
+  const s1 = calculateReviewerTotal(evalData.reviewer1);
+  const s2 = calculateReviewerTotal(evalData.reviewer2);
+  if (s1 > 0) return s1;
+  if (s2 > 0) return s2;
+  return null;
+}
+
+/**
  * Sort units by the selected `UnitSortOption`.
  * Null values (e.g., "Call for Pricing" or missing sqft) always sort to the bottom
  * regardless of ascending or descending order.
@@ -107,6 +123,96 @@ export function sortUnits(
   buildingMap: Map<string, Building>
 ): Unit[] {
   return [...units].sort((a, b) => {
+    // 1. Scorecard sorting: Highest Composite
+    if (sortBy === "composite_desc") {
+      const aVetoed = Boolean(a.dualEvaluation?.vetoTriggered);
+      const bVetoed = Boolean(b.dualEvaluation?.vetoTriggered);
+
+      // Rank 4: Vetoed units sort strictly to the bottom
+      if (aVetoed && !bVetoed) return 1;
+      if (!aVetoed && bVetoed) return -1;
+      if (aVetoed && bVetoed) return a.id.localeCompare(b.id);
+
+      const aReady = a.dualEvaluation?.status === "consensus_ready" && a.dualEvaluation.compositeScore != null;
+      const bReady = b.dualEvaluation?.status === "consensus_ready" && b.dualEvaluation.compositeScore != null;
+
+      // Rank 1: Consensus ready
+      if (aReady && bReady) {
+        const compA = a.dualEvaluation!.compositeScore!;
+        const compB = b.dualEvaluation!.compositeScore!;
+        if (compA !== compB) return compB - compA; // Descending
+        // Secondary: lower divergence delta
+        const deltaA = a.dualEvaluation!.divergenceDelta ?? 0;
+        const deltaB = b.dualEvaluation!.divergenceDelta ?? 0;
+        if (deltaA !== deltaB) return deltaA - deltaB;
+        // Tertiary: lowest rent
+        const rentA = getUnitGrossRent(a) ?? Infinity;
+        const rentB = getUnitGrossRent(b) ?? Infinity;
+        if (rentA !== rentB) return rentA - rentB;
+        return a.id.localeCompare(b.id);
+      }
+      if (aReady && !bReady) return -1;
+      if (!aReady && bReady) return 1;
+
+      // Rank 2: Single completed
+      const aSingle = a.dualEvaluation?.status === "single_completed";
+      const bSingle = b.dualEvaluation?.status === "single_completed";
+      if (aSingle && bSingle) {
+        const scoreA = getSingleCompletedScore(a) ?? 0;
+        const scoreB = getSingleCompletedScore(b) ?? 0;
+        if (scoreA !== scoreB) return scoreB - scoreA;
+        const rentA = getUnitGrossRent(a) ?? Infinity;
+        const rentB = getUnitGrossRent(b) ?? Infinity;
+        if (rentA !== rentB) return rentA - rentB;
+        return a.id.localeCompare(b.id);
+      }
+      if (aSingle && !bSingle) return -1;
+      if (!aSingle && bSingle) return 1;
+
+      // Rank 3: Unscored units ordered by lowest rent
+      const rentA = getUnitGrossRent(a) ?? Infinity;
+      const rentB = getUnitGrossRent(b) ?? Infinity;
+      if (rentA !== rentB) return rentA - rentB;
+      return a.id.localeCompare(b.id);
+    }
+
+    // 2. Scorecard sorting: Lowest Divergence (Delta)
+    if (sortBy === "delta_asc") {
+      const aReady =
+        !a.dualEvaluation?.vetoTriggered &&
+        a.dualEvaluation?.status === "consensus_ready" &&
+        a.dualEvaluation.divergenceDelta != null;
+      const bReady =
+        !b.dualEvaluation?.vetoTriggered &&
+        b.dualEvaluation?.status === "consensus_ready" &&
+        b.dualEvaluation.divergenceDelta != null;
+
+      // Rank 1: Completed consensus evaluations
+      if (aReady && bReady) {
+        const deltaA = a.dualEvaluation!.divergenceDelta!;
+        const deltaB = b.dualEvaluation!.divergenceDelta!;
+        if (deltaA !== deltaB) return deltaA - deltaB; // Ascending delta
+        // Secondary tie-break: highest composite score
+        const compA = a.dualEvaluation!.compositeScore ?? 0;
+        const compB = b.dualEvaluation!.compositeScore ?? 0;
+        if (compA !== compB) return compB - compA;
+        // Tertiary tie-break: lowest rent
+        const rentA = getUnitGrossRent(a) ?? Infinity;
+        const rentB = getUnitGrossRent(b) ?? Infinity;
+        if (rentA !== rentB) return rentA - rentB;
+        return a.id.localeCompare(b.id);
+      }
+
+      // Rank 2: Single-scored, unscored, or vetoed units sort to bottom
+      if (aReady && !bReady) return -1;
+      if (!aReady && bReady) return 1;
+
+      const rentA = getUnitGrossRent(a) ?? Infinity;
+      const rentB = getUnitGrossRent(b) ?? Infinity;
+      if (rentA !== rentB) return rentA - rentB;
+      return a.id.localeCompare(b.id);
+    }
+
     let valA: number | null = null;
     let valB: number | null = null;
     let isAscending = true;

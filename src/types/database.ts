@@ -38,6 +38,95 @@ export interface ReviewerEvaluation {
   updated_at: string;
 }
 
+export type VetoGateKey =
+  | "pet_policy"
+  | "budget_cap"
+  | "acoustic_leakage"
+  | "laundry_deficiency"
+  | "primary_bedroom_dimension";
+
+export interface VetoGateDefinition {
+  key: VetoGateKey;
+  title: string;
+  shortDescription: string;
+  fullCriteria: string;
+}
+
+export const VETO_GATES: VetoGateDefinition[] = [
+  {
+    key: "pet_policy",
+    title: "Pet Policy & Pet Feasibility",
+    shortDescription: "Cat restrictions, excessive fees, or zero dual litter-box space",
+    fullCriteria:
+      "Building restricts cats, charges exorbitant deposits, or lacks floor-plan space to place two litter boxes away from kitchen prep and dining zones.",
+  },
+  {
+    key: "budget_cap",
+    title: "Hard Budget Cap",
+    shortDescription: "All-in monthly rent & fees exceed monthly maximum ceiling",
+    fullCriteria:
+      "All-in monthly cost (base rent, mandatory amenity fees, parking space, and pet rent) exceeds the maximum monthly ceiling.",
+  },
+  {
+    key: "acoustic_leakage",
+    title: "Severe Rail / Street Acoustic Leakage",
+    shortDescription: "Train horn, track squeal, or street rumble audible in primary bedroom",
+    fullCriteria:
+      "Unmitigated train horn, track squeal, or commercial truck decibels audible inside the closed primary bedroom.",
+  },
+  {
+    key: "laundry_deficiency",
+    title: "Laundry Deficiency",
+    shortDescription: "Missing in-unit washer and dryer",
+    fullCriteria: "Absence of an in-unit washer and dryer.",
+  },
+  {
+    key: "primary_bedroom_dimension",
+    title: "Primary Bedroom Dimension Failure",
+    shortDescription: "Cannot fit king bed, 2 nightstands & closet swing clearance",
+    fullCriteria:
+      "Inability to comfortably fit a king-size bed, two nightstands, and maintain full closet door clearance.",
+  },
+];
+
+export interface ScoringBreakdown {
+  commute: number;       // max 25
+  layout: number;        // max 25
+  environmental: number; // max 20
+  financial: number;     // max 15
+  operations: number;    // max 15
+  notes?: string;
+  vetoTriggered?: boolean;
+  vetoReason?: string;
+  vetoKeys?: VetoGateKey[];
+  updated_at?: string;
+}
+
+export type ConsensusTier =
+  | "Top Contender"
+  | "Solid Backup"
+  | "Split Decision"
+  | "Archived";
+
+export type DualEvaluationLifecycle =
+  | "not_started"
+  | "single_completed"
+  | "consensus_ready";
+
+export interface DualEvaluation {
+  reviewer1: ScoringBreakdown; // Zach
+  reviewer2: ScoringBreakdown; // Ima
+  status: DualEvaluationLifecycle;
+  pendingReviewer?: "Zach" | "Ima";
+  compositeScore?: number;
+  divergenceDelta?: number;
+  tier: ConsensusTier | "Pending Review";
+  vetoTriggered?: boolean;
+  vetoReason?: string;
+  vetoKeys?: VetoGateKey[];
+  updated_at?: string;
+}
+
 export interface Building {
   slug: string;
   name: string;
@@ -75,7 +164,10 @@ export interface Unit {
     zach?: ReviewerEvaluation;
     ima?: ReviewerEvaluation;
   };
+  dualEvaluation?: DualEvaluation;
 }
+
+export type ApartmentUnit = Unit;
 
 export type UnitSortOption =
   | "rent_asc"
@@ -85,7 +177,9 @@ export type UnitSortOption =
   | "price_sqft_asc"
   | "price_sqft_desc"
   | "sqft_desc"
-  | "sqft_asc";
+  | "sqft_asc"
+  | "composite_desc"
+  | "delta_asc";
 
 export interface FilterState {
   cities: WestchesterCity[];

@@ -10,6 +10,7 @@ import {
   Database,
   HeartHandshake,
   Layers,
+  Star,
   Users,
   X,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import {
 import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import { sortUnits, SORT_OPTIONS } from "@/lib/pricing";
+import { getOfflineEvaluation } from "@/lib/scoring";
 import type {
   Building,
   FilterState,
@@ -47,6 +49,14 @@ export default function HomePage() {
   });
 
   useEffect(() => {
+    // Enrich initial seed units with any cached tour evaluations
+    setUnits((prev) =>
+      prev.map((u) => {
+        const offline = getOfflineEvaluation(u.id);
+        return offline ? { ...u, dualEvaluation: offline } : u;
+      })
+    );
+
     const firestoreDb = db;
     if (!firestoreDb) {
       setFirestoreStatus("fallback");
@@ -73,10 +83,15 @@ export default function HomePage() {
         }
 
         if (!unitsSnap.empty) {
-          const loadedUnits = unitsSnap.docs.map((docSnap) => ({
-            ...(docSnap.data() as Unit),
-            id: docSnap.id,
-          }));
+          const loadedUnits = unitsSnap.docs.map((docSnap) => {
+            const data = docSnap.data() as Unit;
+            const offline = getOfflineEvaluation(docSnap.id);
+            return {
+              ...data,
+              id: docSnap.id,
+              dualEvaluation: offline ?? data.dualEvaluation,
+            };
+          });
           setUnits(loadedUnits);
         }
 
@@ -172,6 +187,15 @@ export default function HomePage() {
     ).length;
   }, [units]);
 
+  const topContendersCount = useMemo(() => {
+    return units.filter(
+      (u) =>
+        !u.dualEvaluation?.vetoTriggered &&
+        u.dualEvaluation?.status === "consensus_ready" &&
+        u.dualEvaluation?.tier === "Top Contender"
+    ).length;
+  }, [units]);
+
   return (
     <main className="mx-auto max-w-7xl px-6 py-10">
       {/* Header Banner */}
@@ -186,6 +210,10 @@ export default function HomePage() {
                   : firestoreStatus === "connecting"
                   ? "Connecting to Firestore..."
                   : "Firestore Seed Ready"}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200">
+                <Star className="h-3.5 w-3.5 fill-emerald-400 text-emerald-400" />
+                {topContendersCount} Top Contenders
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-200">
                 <HeartHandshake className="h-3.5 w-3.5 text-rose-400" />

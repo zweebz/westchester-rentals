@@ -89,17 +89,17 @@ export function UnitCard({ unit, building }: UnitCardProps) {
           </a>
         </div>
 
-        {/* Building & Unit Identification */}
-        <div className="mt-0.5">
-          <div className="text-[11px] font-medium text-slate-400 truncate">
-            {building?.name ?? unit.building_slug}
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <h4 className="text-base font-bold text-white">
-              Unit #{unit.unit_number}
-            </h4>
+        {/* Building & Unit Identification (Flipped Hierarchy) */}
+        <div className="flex flex-col mt-0.5">
+          <h3 className="text-lg font-bold text-white tracking-tight group-hover:text-emerald-400 transition-colors truncate">
+            {building?.name || unit.building_slug}
+          </h3>
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/60">
+              Unit {unit.unit_number}
+            </span>
             {unit.floorplan_name && (
-              <span className="text-xs text-slate-400 truncate">
+              <span className="text-xs text-zinc-400 truncate">
                 ({unit.floorplan_name})
               </span>
             )}

@@ -151,6 +151,17 @@ class BozzutoEngine(BaseScraperEngine):
                     direct_url=page_url,
                 )
 
+        # 3. Fallback to Playwright with asset blocking and accordion expansion if 0 units
+        if not seen_units:
+            logger.info(
+                "Static Bozzuto parsing found 0 units for %s; attempting Playwright render with asset blocking...",
+                self.building.name,
+            )
+            pw_units = await self._fetch_and_parse_playwright()
+            for unit in pw_units:
+                if unit.bedrooms == 2:
+                    seen_units[unit.unit_number] = unit
+
         if not seen_units:
             logger.warning(
                 "No live 2BR units parsed from %s (%s)",
@@ -159,6 +170,66 @@ class BozzutoEngine(BaseScraperEngine):
             )
 
         return list(seen_units.values())
+
+    async def _fetch_and_parse_playwright(self) -> List[ScrapedUnitPayload]:
+        """Render page using headless Playwright with asset blocking and accordion expansion."""
+        results: List[ScrapedUnitPayload] = []
+        try:
+            from playwright.async_api import async_playwright
+            from scraper.engines import (
+                configure_playwright_asset_blocking,
+                expand_2br_accordions,
+            )
+
+            async with async_playwright() as pw:
+                browser = await pw.chromium.launch(headless=True)
+                try:
+                    context = await browser.new_context(
+                        user_agent=DEFAULT_HEADERS["User-Agent"]
+                    )
+                    page = await context.new_page()
+                    await configure_playwright_asset_blocking(page)
+                    await page.goto(
+                        self.building.website_url,
+                        wait_until="domcontentloaded",
+                        timeout=15000,
+                    )
+                    await page.wait_for_timeout(2000)
+                    await expand_2br_accordions(page)
+                    content = await page.content()
+                    title = await page.title()
+                    final_url = page.url
+
+                    if "just a moment..." in title.lower() or "challenge-platform" in content:
+                        logger.warning(
+                            "Cloudflare Turnstile anti-bot challenge detected for %s; automated headless access gated",
+                            self.building.name,
+                        )
+                        raise RuntimeError(
+                            f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({self.building.website_url})"
+                        )
+
+                    async with httpx.AsyncClient(
+                        headers=DEFAULT_HEADERS, timeout=12.0
+                    ) as client:
+                        sightmap_units = await fetch_sightmap_units(
+                            client, content, final_url
+                        )
+                        for u in sightmap_units:
+                            if u.bedrooms == 2:
+                                results.append(u)
+                finally:
+                    await browser.close()
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            logger.debug(
+                "Bozzuto Playwright fallback error for %s: %s",
+                self.building.name,
+                exc,
+            )
+
+        return results
 
 
 class AvalonEngine(BaseScraperEngine):

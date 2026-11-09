@@ -35,6 +35,7 @@ _IMMEDIATE_TOKENS = {
     "ready now",
     "vacant",
     "today",
+    "available today",
 }
 
 _UNKNOWN_DATE_TOKENS = {
@@ -45,9 +46,11 @@ _UNKNOWN_DATE_TOKENS = {
     "null",
     "tbd",
     "call",
+    "call for details",
     "call for availability",
     "contact us",
     "inquire",
+    "inquire for details",
     "coming soon",
 }
 
@@ -75,15 +78,15 @@ def parse_available_date(
     """
     Resiliently parse unit availability dates from heterogeneous property portals.
 
-    - Handles 'Available Now', 'Immediate', 'Now', 'Vacant', empty, or null values by
-      normalizing to today's date (`reference_today` or `date.today()`), ensuring they
-      represent active current inventory without falsely matching the April 2027 window.
+    - Tokens like 'Available Now', 'Immediate', 'Now', 'Available Today', 'Ready Now'
+      normalize to today's date (`reference_today` or `date.today()`).
+    - Tokens like 'Inquire', 'Call for details', 'TBD', null, or empty normalize to `None`.
     - Handles ISO strings, slash/dash dates, and textual month formats without raising exceptions.
     - Strictly never matches the April 15-30, 2027 target window for immediate or null availability.
     """
     today = reference_today or date.today()
     if raw_value is None:
-        return today
+        return None
 
     if isinstance(raw_value, datetime):
         return raw_value.date()
@@ -96,7 +99,7 @@ def parse_available_date(
 
     cleaned = raw_value.strip()
     if not cleaned:
-        return today
+        return None
 
     # Strip common prefixes such as "Available: ", "Avail ", "Move-in: "
     cleaned_lower = re.sub(
@@ -105,13 +108,11 @@ def parse_available_date(
         cleaned.lower(),
     ).strip()
 
-    if (
-        cleaned.lower() in _IMMEDIATE_TOKENS
-        or cleaned_lower in _IMMEDIATE_TOKENS
-        or cleaned.lower() in _UNKNOWN_DATE_TOKENS
-        or cleaned_lower in _UNKNOWN_DATE_TOKENS
-    ):
+    if cleaned.lower() in _IMMEDIATE_TOKENS or cleaned_lower in _IMMEDIATE_TOKENS:
         return today
+
+    if cleaned.lower() in _UNKNOWN_DATE_TOKENS or cleaned_lower in _UNKNOWN_DATE_TOKENS:
+        return None
 
     # Try ISO 8601 datetime strings (e.g. "2027-04-18T00:00:00Z")
     iso_candidate = cleaned.split("T")[0].strip()
@@ -150,12 +151,12 @@ def parse_available_date(
             except ValueError:
                 continue
 
-    logger.debug("Could not parse available_date from %r; normalizing to today", raw_value)
-    return today
+    logger.debug("Could not parse available_date from %r; normalizing to None", raw_value)
+    return None
 
 
 def parse_currency(raw_value: Any) -> Optional[float]:
-    """Extract numeric monthly rent from strings like '$4,250 - $4,500/mo' or '4250'."""
+    """Extract numeric monthly rent from strings like '$4,250 - $4,500/mo' or '$4250'."""
     if raw_value is None:
         return None
     if isinstance(raw_value, (int, float)):
@@ -163,25 +164,137 @@ def parse_currency(raw_value: Any) -> Optional[float]:
         return val if val > 0 else None
 
     text = str(raw_value).strip()
-    if not text or "call" in text.lower() or "inquire" in text.lower():
+    if not text:
         return None
 
-    match = re.search(r"\$?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,5})(?:\.[0-9]{1,2})?", text)
-    if not match:
+    # First look for an explicit dollar sign: e.g. $4,250, $ 4,250, $4250
+    dollar_match = re.search(
+        r"\$\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,5})(?:\.[0-9]{1,2})?", text
+    )
+    if dollar_match:
+        try:
+            val = float(dollar_match.group(1).replace(",", "").strip())
+            return val if val > 0 else None
+        except ValueError:
+            pass
+
+    # If no dollar sign, ensure text indicates rent and is NOT followed by sqft / sf / feet
+    if any(k in text.lower() for k in ("call", "inquire", "tbd", "contact")):
         return None
-    try:
-        val = float(match.group(0).replace("$", "").replace(",", "").strip())
-        return val if val > 0 else None
-    except ValueError:
-        return None
+
+    match = re.search(
+        r"\b([1-9][0-9]{3,4})\b(?!\s*(?:sq|sf|feet|inches|cm|m\b))",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        try:
+            val = float(match.group(1).replace(",", "").strip())
+            return val if 800 <= val <= 35000 else None
+        except ValueError:
+            return None
+
+    return None
 
 
 def sanitize_unit_number(raw_unit: Any) -> str:
-    """Normalize unit numbers so Firestore IDs `{building_slug}_{unit_number}` are URL/path-safe."""
-    text = str(raw_unit or "").strip()
-    text = re.sub(r"^(apt\.?|apartment|unit|#)\s*", "", text, flags=re.IGNORECASE).strip()
-    text = re.sub(r"[^A-Za-z0-9\-]", "", text)
-    return text or "UNKNOWN"
+    """
+    Standardize unit numbers for Firestore document keys `{building_slug}_{sanitized_unit}`.
+    Lowercases, strips 'apt/unit/#', removes spaces/symbols, and removes leading zeros before numbers.
+    e.g., '#04-B' -> '4b', 'Unit 012' -> '12', '4B' -> '4b'.
+    """
+    text = str(raw_unit or "").strip().lower()
+    text = re.sub(r"^(apt\.?|apartment|unit|#)\s*", "", text).strip()
+    text = re.sub(r"[^a-z0-9]", "", text)
+    # Strip leading zeros if followed by characters/digits (e.g. 04b -> 4b, 012 -> 12), but preserve single '0'
+    text = re.sub(r"^0+(?=[0-9a-z])", "", text)
+    return text or "unknown"
+
+
+BLOCKED_RESOURCE_TYPES = {"image", "media", "font", "stylesheet"}
+BLOCKED_EXTENSIONS = (
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".svg",
+    ".gif",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".css",
+)
+
+
+async def configure_playwright_asset_blocking(page: Any) -> None:
+    """Abort requests for images, fonts, stylesheets, and media to accelerate page loads 3-5x."""
+    async def _handle_route(route: Any) -> None:
+        try:
+            req = route.request
+            url_lower = req.url.lower().split("?")[0]
+            if req.resource_type in BLOCKED_RESOURCE_TYPES:
+                await route.abort()
+            elif any(url_lower.endswith(ext) for ext in BLOCKED_EXTENSIONS):
+                await route.abort()
+            else:
+                await route.continue_()
+        except Exception:
+            try:
+                await route.continue_()
+            except Exception:
+                pass
+
+    try:
+        await page.route("**/*", _handle_route)
+    except Exception as exc:
+        logger.debug("Failed configuring Playwright route interception: %s", exc)
+
+
+async def expand_2br_accordions(page: Any) -> int:
+    """
+    Query and click all 2-bedroom accordion headers, tabs, and availability toggles
+    to ensure child unit rows are rendered in DOM before extraction.
+    """
+    clicked_count = 0
+    candidate_selectors = [
+        "button:has-text('2 Bed')",
+        "button:has-text('2-Bed')",
+        "button:has-text('2BR')",
+        "button:has-text('2 Bedroom')",
+        "a:has-text('2 Bed')",
+        "a:has-text('2-Bed')",
+        "a:has-text('2BR')",
+        "a:has-text('2 Bedroom')",
+        "[data-toggle]:has-text('2 Bed')",
+        ".accordion-header:has-text('2 Bed')",
+        ".fp-header:has-text('2 Bed')",
+        ".floorplan-header:has-text('2 Bed')",
+        "button:has-text('View Availability')",
+        "button:has-text('Check Availability')",
+        "a:has-text('View Units')",
+        "a:has-text('View Available')",
+    ]
+    for selector in candidate_selectors:
+        try:
+            elements = await page.query_selector_all(selector)
+            for el in elements:
+                try:
+                    if await el.is_visible():
+                        # Guard against clicking full navigational links that unload the page
+                        tag_name = await el.evaluate("e => e.tagName.toLowerCase()")
+                        if tag_name == "a":
+                            href = (await el.get_attribute("href")) or ""
+                            if href and not href.startswith("#") and not href.startswith("javascript"):
+                                continue
+                        await el.click(timeout=1000)
+                        clicked_count += 1
+                        await page.wait_for_timeout(200)
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return clicked_count
 
 
 def format_layout_label(bedrooms: int, bathrooms: float) -> str:
@@ -470,24 +583,48 @@ class BaseScraperEngine(ABC):
     ) -> Dict[str, Any]:
         """
         Build the dictionary payload for Firestore upsert.
-        IMPORTANT: Completely omits the `evaluations` key so `set(data, merge=True)`
-        never overwrites existing reviews from Zach or Ima.
+        IMPORTANT: Completely omits the `evaluations` and `dualEvaluation` keys
+        so `set(data, merge=True)` never overwrites existing reviews from Zach or Ima.
         """
-        doc_id = f"{self.building.slug}_{unit.unit_number}"
+        sanitized_unit = sanitize_unit_number(unit.unit_number)
+        doc_id = f"{self.building.slug}_{sanitized_unit}"
         raw = unit.model_dump()
         raw.pop("evaluations", None)
+        raw.pop("dualEvaluation", None)
 
-        if isinstance(raw.get("available_date"), date):
-            raw["available_date"] = raw["available_date"].isoformat()
+        avail_iso: Optional[str] = None
+        if isinstance(raw.get("available_date"), (date, datetime)):
+            avail_iso = raw["available_date"].isoformat()
+        elif isinstance(raw.get("available_date"), str):
+            avail_iso = raw["available_date"]
 
+        now_iso = datetime.now(timezone.utc).isoformat()
         data: Dict[str, Any] = {
             "id": doc_id,
+            "building_id": self.building.slug,
             "building_slug": self.building.slug,
-            **raw,
-            "last_seen_at": datetime.now(timezone.utc).isoformat(),
+            "unit_number": sanitized_unit,
+            "layout": raw.get("layout") or "2BR / 2BA",
+            "layout_name": raw.get("floorplan_name") or raw.get("layout") or "2BR",
+            "bedrooms": 2,
+            "bathrooms": float(raw.get("bathrooms", 2.0)),
+            "sqft": raw.get("sqft"),
+            "rent_monthly": raw.get("rent_monthly"),
+            "gross_rent": raw.get("gross_rent") or raw.get("rent_monthly"),
+            "net_effective_rent": raw.get("net_effective_rent") or raw.get("rent_monthly"),
+            "concession_notes": raw.get("concession_notes"),
+            "available_date": avail_iso,
+            "floorplan_name": raw.get("floorplan_name"),
+            "floorplan_url": raw.get("direct_url") or self.building.website_url,
+            "direct_listing_url": raw.get("direct_url") or self.building.website_url,
+            "direct_url": raw.get("direct_url") or self.building.website_url,
+            "is_active": True,
+            "last_scraped_at": now_iso,
+            "last_seen_at": now_iso,
         }
-        # Guarantee `evaluations` is never present in scraper upsert payload
+        # Strictly guarantee reviews are never overwritten
         data.pop("evaluations", None)
+        data.pop("dualEvaluation", None)
         return data
 
     def upsert_units(self, units: List[ScrapedUnitPayload]) -> int:
@@ -561,6 +698,8 @@ __all__ = [
     "BaseScraperEngine",
     "ScrapedUnitPayload",
     "clear_sightmap_cache",
+    "configure_playwright_asset_blocking",
+    "expand_2br_accordions",
     "fetch_sightmap_units",
     "format_layout_label",
     "get_engine_for_building",

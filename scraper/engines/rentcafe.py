@@ -182,6 +182,17 @@ class RentCafeEngine(BaseScraperEngine):
                     if unit.bedrooms == 2 and unit.unit_number not in seen_units:
                         seen_units[unit.unit_number] = unit
 
+        # 4. If static parsing yielded 0 units, execute Playwright fallback with asset blocking
+        if not seen_units:
+            logger.info(
+                "Static RentCafe parsing found 0 units for %s; attempting Playwright render with asset blocking...",
+                self.building.name,
+            )
+            pw_units = await self._fetch_and_parse_playwright()
+            for unit in pw_units:
+                if unit.bedrooms == 2:
+                    seen_units[unit.unit_number] = unit
+
         if not seen_units:
             logger.warning(
                 "No live 2BR units parsed from %s (%s)",
@@ -190,6 +201,73 @@ class RentCafeEngine(BaseScraperEngine):
             )
 
         return list(seen_units.values())
+
+    async def _fetch_and_parse_playwright(self) -> List[ScrapedUnitPayload]:
+        """Render page using headless Playwright with asset blocking and accordion expansion."""
+        results: List[ScrapedUnitPayload] = []
+        try:
+            from playwright.async_api import async_playwright
+            from scraper.engines import (
+                configure_playwright_asset_blocking,
+                expand_2br_accordions,
+            )
+
+            async with async_playwright() as pw:
+                browser = await pw.chromium.launch(headless=True)
+                try:
+                    context = await browser.new_context(
+                        user_agent=DEFAULT_HEADERS["User-Agent"]
+                    )
+                    page = await context.new_page()
+                    await configure_playwright_asset_blocking(page)
+                    await page.goto(
+                        self.building.website_url,
+                        wait_until="domcontentloaded",
+                        timeout=15000,
+                    )
+                    await page.wait_for_timeout(2000)
+                    await expand_2br_accordions(page)
+                    content = await page.content()
+                    title = await page.title()
+                    final_url = page.url
+
+                    if "just a moment..." in title.lower() or "challenge-platform" in content:
+                        logger.warning(
+                            "Cloudflare Turnstile anti-bot challenge detected for %s; automated headless access gated",
+                            self.building.name,
+                        )
+                        raise RuntimeError(
+                            f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({self.building.website_url})"
+                        )
+
+                    # Check for SightMap widgets rendered dynamically
+                    async with httpx.AsyncClient(
+                        headers=DEFAULT_HEADERS, timeout=12.0
+                    ) as client:
+                        sightmap_units = await fetch_sightmap_units(
+                            client, content, final_url
+                        )
+                        for u in sightmap_units:
+                            if u.bedrooms == 2:
+                                results.append(u)
+
+                    if not results:
+                        soup = BeautifulSoup(content, "html.parser")
+                        results.extend(self._parse_avail_unit_rows(soup, final_url))
+                        results.extend(self._parse_floorplan_cards(soup, final_url))
+                        results.extend(self._parse_embedded_scripts(soup, final_url))
+                finally:
+                    await browser.close()
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            logger.debug(
+                "RentCafe Playwright fallback error for %s: %s",
+                self.building.name,
+                exc,
+            )
+
+        return results
 
     def _parse_avail_unit_rows(
         self, soup: BeautifulSoup, page_url: str
@@ -276,7 +354,7 @@ class RentCafeEngine(BaseScraperEngine):
         """Parse RentCafe floorplan cards (`.fp-card`, `.floorplan-card`, `[data-beds]`)."""
         results: List[ScrapedUnitPayload] = []
         cards = soup.select(
-            ".fp-card, .floorplan-card, .floorplan-item, [data-selenium-id*='floorplan']"
+            ".fp-card, a.floorplan-card, div.floorplan-card, .floorplan-item, [data-selenium-id*='floorplan'], .fp-details"
         )
         for idx, card in enumerate(cards, start=1):
             card_text = card.get_text(" ", strip=True)
@@ -284,9 +362,14 @@ class RentCafeEngine(BaseScraperEngine):
             if beds != 2:
                 continue
 
-            title_el = card.select_one("h2, h3, h4, .fp-name, .floorplan-title")
+            title_el = card.select_one(
+                ".floorplan-card-info-title, h2, h3, h4, .fp-name, .floorplan-title, .title, [class*='title'], [class*='name'], [class*='selection-copy']"
+            )
             fp_name = title_el.get_text(" ", strip=True) if title_el else f"2BR-{idx}"
             unit_num = sanitize_unit_number(fp_name)
+            if not unit_num or unit_num == "unknown":
+                unit_num = f"2br-{idx}"
+
             sqft = self._extract_sqft(card_text)
             rent = parse_currency(card_text)
             if rent is None:
@@ -477,12 +560,12 @@ class RentCafeEngine(BaseScraperEngine):
 
         if beds is None:
             bed_match = re.search(
-                r"\b(\d)\s*(?:bed|bedroom|br|bd)\b", text, flags=re.IGNORECASE
+                r"\b(\d)\s*(?:beds?|bedrooms?|br|bd)\b", text, flags=re.IGNORECASE
             )
             beds = int(bed_match.group(1)) if bed_match else 0
 
         bath_match = re.search(
-            r"\b(\d(?:\.\d)?)\s*(?:bath|bathroom|ba)\b", text, flags=re.IGNORECASE
+            r"\b(\d(?:\.\d)?)\s*(?:baths?|bathrooms?|ba)\b", text, flags=re.IGNORECASE
         )
         if bath_match:
             try:

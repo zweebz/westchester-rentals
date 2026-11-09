@@ -22,13 +22,19 @@ from dotenv import load_dotenv
 load_dotenv(".env.local")
 load_dotenv()
 
-from scraper.config import BuildingTarget, SEARCH_CRITERIA, TARGET_BUILDINGS
+from scraper.config import (
+    NEW_ROCHELLE_TARGET_SLUGS,
+    BuildingTarget,
+    SEARCH_CRITERIA,
+    TARGET_BUILDINGS,
+)
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
     clear_sightmap_cache,
     get_engine_for_building,
     get_firestore_client,
+    sanitize_unit_number,
 )
 try:
     from google.cloud.firestore_v1.base_query import FieldFilter
@@ -95,11 +101,11 @@ def ingest_building_units_to_firestore(
 ) -> List[UnitDiffEvent]:
     """
     Synchronize scraped 2BR units for a single building with Firestore (`units` collection):
-    1. Fetches `units/{building_slug}_{unit_number}` for each scraped unit.
+    1. Fetches `units/{building_slug}_{sanitized_unit}` for each scraped unit.
     2. Detects `IS_NEW`, `PRICE_DROP`, and `TARGET_WINDOW_MATCH` events.
     3. Upserts the unit with `merge=True`, updating pricing, availability, `is_active=True`,
-       and `last_seen_at=now()`, while strictly omitting `evaluations` so Zach and Ima's
-       saved reviews are never overwritten.
+       `last_scraped_at=now()`, and `last_seen_at=now()`, while strictly omitting `evaluations`
+       and `dualEvaluation` so Zach and Ima's saved reviews are never overwritten.
     4. Safety Guard: Only marks previously active units `is_active=False` if the scraper
        successfully parsed at least 1 unit (`len(scraped_units) >= 1`) in the current run.
     """
@@ -110,7 +116,8 @@ def ingest_building_units_to_firestore(
     now_iso = datetime.now(timezone.utc).isoformat()
 
     for unit in scraped_units:
-        doc_id = f"{building.slug}_{unit.unit_number}"
+        sanitized_unit = sanitize_unit_number(unit.unit_number)
+        doc_id = f"{building.slug}_{sanitized_unit}"
         active_doc_ids.add(doc_id)
 
         doc_ref = units_col.document(doc_id)
@@ -124,9 +131,11 @@ def ingest_building_units_to_firestore(
 
         payload = engine.build_firestore_unit_payload(unit)
         payload["is_active"] = True
+        payload["last_scraped_at"] = now_iso
         payload["last_seen_at"] = now_iso
-        # Strictly guarantee `evaluations` is never included in the upsert payload
+        # Strictly guarantee `evaluations` and `dualEvaluation` are never overwritten
         payload.pop("evaluations", None)
+        payload.pop("dualEvaluation", None)
 
         doc_ref.set(payload, merge=True)
 
@@ -173,22 +182,30 @@ def ingest_building_units_to_firestore(
 async def run_all_scrapers(
     dry_run: bool = False,
     building_filter: Optional[str] = None,
+    new_rochelle_only: bool = False,
 ) -> Dict[str, Any]:
     """
-    Orchestrate scraping, diff-detection, Firestore persistence, and webhook
-    notifications across all configured Westchester luxury properties.
+    Orchestrate scraping, diff-detection, Firestore persistence, and notifications
+    across configured luxury properties.
     """
     clear_sightmap_cache()
 
-    targets: List[BuildingTarget] = [
-        b
-        for slug, b in TARGET_BUILDINGS.items()
-        if building_filter is None or slug == building_filter
-    ]
+    if new_rochelle_only:
+        targets: List[BuildingTarget] = [
+            TARGET_BUILDINGS[slug]
+            for slug in NEW_ROCHELLE_TARGET_SLUGS
+            if slug in TARGET_BUILDINGS
+        ]
+    else:
+        targets = [
+            b
+            for slug, b in TARGET_BUILDINGS.items()
+            if building_filter is None or slug == building_filter
+        ]
 
     if not targets:
         raise ValueError(
-            f"No target building matched slug={building_filter!r}. "
+            f"No target building matched criteria (filter={building_filter!r}, new_rochelle={new_rochelle_only}). "
             f"Available slugs: {', '.join(TARGET_BUILDINGS.keys())}"
         )
 
@@ -198,6 +215,7 @@ async def run_all_scrapers(
 
     all_scraped_units: List[tuple[BuildingTarget, ScrapedUnitPayload]] = []
     all_diff_events: List[UnitDiffEvent] = []
+    building_status_records: List[Dict[str, Any]] = []
     building_errors: Dict[str, str] = {}
 
     for building in targets:
@@ -219,6 +237,32 @@ async def run_all_scrapers(
                 )
                 all_diff_events.extend(building_events)
 
+            # Determine extraction status & flags
+            rents = [u.rent_monthly for u in scraped_units if u.rent_monthly is not None]
+            min_rent = min(rents) if rents else None
+            max_rent = max(rents) if rents else None
+
+            if len(scraped_units) > 0:
+                status_label = "OK"
+                notes = _get_building_tech_note(building)
+            elif building.slug == "modera-new-rochelle":
+                status_label = "BLOCKED"
+                notes = "Cloudflare Anti-Bot Challenge"
+            else:
+                status_label = "0 Units"
+                notes = "No active 2BR inventory on portal"
+
+            building_status_records.append(
+                {
+                    "building": building,
+                    "status": status_label,
+                    "count": len(scraped_units),
+                    "min_rent": min_rent,
+                    "max_rent": max_rent,
+                    "notes": notes,
+                }
+            )
+
         except Exception as exc:
             logger.exception(
                 "Isolated error while scraping %s (%s): %s",
@@ -227,6 +271,17 @@ async def run_all_scrapers(
                 exc,
             )
             building_errors[building.slug] = str(exc)
+            status_label = "BLOCKED" if "bot" in str(exc).lower() or "cloudflare" in str(exc).lower() else "FAILED"
+            building_status_records.append(
+                {
+                    "building": building,
+                    "status": status_label,
+                    "count": 0,
+                    "min_rent": None,
+                    "max_rent": None,
+                    "notes": str(exc)[:40],
+                }
+            )
 
     webhook_notifier = WebhookNotifier()
     dispatched_webhooks = await webhook_notifier.dispatch_events(
@@ -241,6 +296,7 @@ async def run_all_scrapers(
     _print_run_summary(
         all_scraped_units=all_scraped_units,
         all_diff_events=all_diff_events,
+        building_status_records=building_status_records,
         building_errors=building_errors,
         dry_run=dry_run,
         webhook_alerts=dispatched_webhooks,
@@ -259,53 +315,108 @@ async def run_all_scrapers(
     }
 
 
+def _get_building_tech_note(building: BuildingTarget) -> str:
+    """Provide descriptive metadata notes for the summary table."""
+    sightmap_map = {
+        "360-huguenot": "SightMap (l8xvr3d5vjk)",
+        "stella-new-rochelle": "SightMap (8ywk5r56wlx)",
+        "one-clinton-park": "SightMap (8ywkllr9vlx)",
+        "two-clinton-park": "SightMap (5evekk5nvqo)",
+        "3thirty3": "SightMap (r5v5xyj5pny)",
+        "encore-new-rochelle": "SightMap (y8pxkl6jv19)",
+    }
+    if building.slug in sightmap_map:
+        return sightmap_map[building.slug]
+    if building.slug == "the-millennia":
+        return "AppFolio Ingestion"
+    if building.slug == "the-alary":
+        return "Custom DOM (Live Unit Cards)"
+    if building.slug == "allen-modern":
+        return "RentCafe / SecureCafe Cards"
+    if building.slug == "the-rockwell":
+        return "RealPage Portal / Layout"
+    if building.slug == "the-illustrator":
+        return "RealPage / DOM Layout"
+    if building.slug == "the-huguenot":
+        return "Knickerbocker 2BR Layout"
+    if building.slug == "the-standard-new-rochelle":
+        return "Davis 2BR Layout"
+    if building.slug == "skyline-new-rochelle":
+        return "RentCafe / Perq Cards"
+    if building.slug == "shearwood-station":
+        return "RentCafe / RealPage Widget"
+    return f"{building.scraper_engine.title()} Engine"
+
+
 def _print_run_summary(
     all_scraped_units: List[tuple[BuildingTarget, ScrapedUnitPayload]],
     all_diff_events: List[UnitDiffEvent],
+    building_status_records: List[Dict[str, Any]],
     building_errors: Dict[str, str],
     dry_run: bool,
     webhook_alerts: int = 0,
     email_alerts: int = 0,
 ) -> None:
-    """Log a formatted table of scraped 2BR units and detected diff events."""
-    mode_label = "DRY-RUN" if dry_run else "PRODUCTION"
-    print(f"\n=== Westchester Rentals Scraper Summary [{mode_label}] ===")
+    """Log formatted terminal summary tables of building status and 2BR unit listings."""
+    mode_label = "DRY-RUN (Zero Firestore Writes)" if dry_run else "PRODUCTION"
+    print(f"\n==================== Westchester Rentals Scraper Summary [{mode_label}] ====================")
+
+    # 1. High-level Building Status Table
     print(
-        f"{'Building':<22} | {'Engine':<9} | {'Unit':<6} | {'Layout':<9} | "
-        f"{'SqFt':<6} | {'Rent/Mo':<10} | {'Net Rent':<10} | {'Available':<12} | {'Events'}"
+        f"{'Building Name':<25} | {'Status':<8} | {'2BR Units':<9} | {'2BR Price Range':<22} | {'Notes / Flags'}"
     )
-    print("-" * 116)
+    print("-" * 105)
+    for rec in building_status_records:
+        b = rec["building"]
+        st = rec["status"]
+        cnt = str(rec["count"])
+        if rec["min_rent"] and rec["max_rent"]:
+            if rec["min_rent"] == rec["max_rent"]:
+                price_range = f"${rec['min_rent']:,.0f}"
+            else:
+                price_range = f"${rec['min_rent']:,.0f} - ${rec['max_rent']:,.0f}"
+        elif rec["min_rent"]:
+            price_range = f"From ${rec['min_rent']:,.0f}"
+        else:
+            price_range = "N/A"
 
-    event_map: Dict[str, UnitDiffEvent] = {
-        f"{ev.building.slug}_{ev.unit.unit_number}": ev for ev in all_diff_events
-    }
-
-    for building, unit in all_scraped_units:
-        key = f"{building.slug}_{unit.unit_number}"
-        ev = event_map.get(key)
-        ev_str = ", ".join(ev.events) if ev and ev.events else "-"
-        sqft_str = str(unit.sqft) if unit.sqft else "N/A"
-        rent_str = f"${unit.rent_monthly:,.0f}" if unit.rent_monthly else "N/A"
-        net_str = (
-            f"${unit.net_effective_rent:,.0f}" if unit.net_effective_rent else "N/A"
-        )
-        avail_str = (
-            unit.available_date.isoformat() if unit.available_date else "Immediate"
-        )
+        notes = rec["notes"]
         print(
-            f"{building.name[:22]:<22} | {building.scraper_engine:<9} | "
-            f"{unit.unit_number:<6} | {unit.layout:<9} | {sqft_str:<6} | "
-            f"{rent_str:<10} | {net_str:<10} | {avail_str:<12} | {ev_str}"
+            f"{b.name[:25]:<25} | {st:<8} | {cnt:<9} | {price_range:<22} | {notes}"
         )
+    print("-" * 105)
 
-    print("-" * 116)
+    # 2. Detailed 2BR Unit Extraction Table
+    if all_scraped_units:
+        print(f"\n{'Building':<22} | {'Unit':<8} | {'Layout':<10} | {'SqFt':<6} | {'Rent/Mo':<10} | {'Net Rent':<10} | {'Available':<12} | {'Events'}")
+        print("-" * 95)
+        event_map: Dict[str, UnitDiffEvent] = {
+            f"{ev.building.slug}_{sanitize_unit_number(ev.unit.unit_number)}": ev for ev in all_diff_events
+        }
+        for building, unit in all_scraped_units:
+            key = f"{building.slug}_{sanitize_unit_number(unit.unit_number)}"
+            ev = event_map.get(key)
+            ev_str = ", ".join(ev.events) if ev and ev.events else "-"
+            sqft_str = str(unit.sqft) if unit.sqft else "N/A"
+            rent_str = f"${unit.rent_monthly:,.0f}" if unit.rent_monthly else "N/A"
+            net_str = (
+                f"${unit.net_effective_rent:,.0f}" if unit.net_effective_rent else "N/A"
+            )
+            avail_str = (
+                unit.available_date.isoformat() if unit.available_date else "None"
+            )
+            print(
+                f"{building.name[:22]:<22} | {unit.unit_number:<8} | {unit.layout:<10} | {sqft_str:<6} | "
+                f"{rent_str:<10} | {net_str:<10} | {avail_str:<12} | {ev_str}"
+            )
+        print("-" * 95)
+
     target_matches = sum(1 for ev in all_diff_events if ev.in_target_april_window)
     print(
-        f"Total 2BR Units: {len(all_scraped_units)} | "
-        f"April 15-30, 2027 Target Window Matches: {target_matches} | "
-        f"Webhook Alerts: {webhook_alerts} | "
-        f"Email Alerts: {email_alerts} | "
-        f"Building Errors: {len(building_errors)}\n"
+        f"\nTotal Buildings Targeted: {len(building_status_records)} | "
+        f"Total 2BR Units Extracted: {len(all_scraped_units)} | "
+        f"April 15-30, 2027 Matches: {target_matches} | "
+        f"Building Errors / Blocked: {sum(1 for r in building_status_records if r['status'] in ('BLOCKED', 'FAILED'))}\n"
     )
 
 
@@ -324,6 +435,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=None,
         help="Optional building slug to run a single target property (e.g. 'stella-new-rochelle').",
     )
+    parser.add_argument(
+        "--new-rochelle",
+        "-nr",
+        action="store_true",
+        help="Run scrapers exclusively for the 16 target New Rochelle luxury buildings.",
+    )
     return parser.parse_args(argv)
 
 
@@ -336,7 +453,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parse_args(argv)
     summary = asyncio.run(
-        run_all_scrapers(dry_run=args.dry_run, building_filter=args.building)
+        run_all_scrapers(
+            dry_run=args.dry_run,
+            building_filter=args.building,
+            new_rochelle_only=args.new_rochelle,
+        )
     )
     if summary["total_2br_units"] == 0:
         logger.error("No 2BR units were parsed across target buildings.")

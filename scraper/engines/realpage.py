@@ -142,6 +142,17 @@ class RealPageEngine(BaseScraperEngine):
                     if unit.bedrooms == 2 and unit.unit_number not in seen_units:
                         seen_units[unit.unit_number] = unit
 
+        # 5. Fallback to Playwright with asset blocking and accordion expansion if 0 units
+        if not seen_units:
+            logger.info(
+                "Static RealPage parsing found 0 units for %s; attempting Playwright render with asset blocking...",
+                self.building.name,
+            )
+            pw_units = await self._fetch_and_parse_playwright()
+            for unit in pw_units:
+                if unit.bedrooms == 2:
+                    seen_units[unit.unit_number] = unit
+
         if not seen_units:
             logger.warning(
                 "No live 2BR units parsed from %s (%s)",
@@ -150,6 +161,71 @@ class RealPageEngine(BaseScraperEngine):
             )
 
         return list(seen_units.values())
+
+    async def _fetch_and_parse_playwright(self) -> List[ScrapedUnitPayload]:
+        """Render page using headless Playwright with asset blocking and accordion expansion."""
+        results: List[ScrapedUnitPayload] = []
+        try:
+            from playwright.async_api import async_playwright
+            from scraper.engines import (
+                configure_playwright_asset_blocking,
+                expand_2br_accordions,
+            )
+
+            async with async_playwright() as pw:
+                browser = await pw.chromium.launch(headless=True)
+                try:
+                    context = await browser.new_context(
+                        user_agent=DEFAULT_HEADERS["User-Agent"]
+                    )
+                    page = await context.new_page()
+                    await configure_playwright_asset_blocking(page)
+                    await page.goto(
+                        self.building.website_url,
+                        wait_until="domcontentloaded",
+                        timeout=15000,
+                    )
+                    await page.wait_for_timeout(2000)
+                    await expand_2br_accordions(page)
+                    content = await page.content()
+                    title = await page.title()
+                    final_url = page.url
+
+                    if "just a moment..." in title.lower() or "challenge-platform" in content:
+                        logger.warning(
+                            "Cloudflare Turnstile anti-bot challenge detected for %s; automated headless access gated",
+                            self.building.name,
+                        )
+                        raise RuntimeError(
+                            f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({self.building.website_url})"
+                        )
+
+                    async with httpx.AsyncClient(
+                        headers=DEFAULT_HEADERS, timeout=12.0
+                    ) as client:
+                        sightmap_units = await fetch_sightmap_units(
+                            client, content, final_url
+                        )
+                        for u in sightmap_units:
+                            if u.bedrooms == 2:
+                                results.append(u)
+
+                    if not results:
+                        soup = BeautifulSoup(content, "html.parser")
+                        results.extend(self._parse_realpage_scripts(soup, final_url))
+                        results.extend(self._parse_dom_cards(soup, final_url))
+                finally:
+                    await browser.close()
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            logger.debug(
+                "RealPage Playwright fallback error for %s: %s",
+                self.building.name,
+                exc,
+            )
+
+        return results
 
     async def _fetch_appfolio_units(
         self, client: httpx.AsyncClient, property_group: str = "The Millennia"
@@ -286,9 +362,9 @@ class RealPageEngine(BaseScraperEngine):
         """Parse RealPage DOM listing cards for 2BR units."""
         results: List[ScrapedUnitPayload] = []
         cards = soup.select(
-            ".unit-card, .fp-card, .floor-plan-card, .apartment-card, [data-beds='2']"
+            ".unit-card, .fp-card, .floor-plan-card, .apartment-card, [data-beds='2'], [class*='floorplan'], [class*='layout'], .fl-module, .elementor-widget-wrap"
         )
-        for card in cards:
+        for idx, card in enumerate(cards, start=1):
             text = card.get_text(" ", strip=True)
             bed_match = re.search(
                 r"\b2\s*(?:bed|bedroom|br)\b", text, flags=re.IGNORECASE
@@ -296,12 +372,13 @@ class RealPageEngine(BaseScraperEngine):
             if not bed_match and card.get("data-beds") != "2":
                 continue
 
-            unit_el = card.select_one(".unit-number, .unit-name, .fp-title, h3, h4")
-            if not unit_el:
-                continue
-            unit_number = sanitize_unit_number(unit_el.get_text(" ", strip=True))
-            if not unit_number or unit_number == "UNKNOWN":
-                continue
+            unit_el = card.select_one(
+                ".unit-number, .unit-name, .fp-title, h2, h3, h4, .title, [class*='title'], [class*='name']"
+            )
+            unit_title = unit_el.get_text(" ", strip=True) if unit_el else f"2BR-{idx}"
+            unit_number = sanitize_unit_number(unit_title)
+            if not unit_number or unit_number == "unknown" or len(unit_number) > 8 or any(w in unit_number for w in ("bedroom", "average", "size", "floorplan")):
+                unit_number = f"2br-fp{idx}"
 
             bath_match = re.search(
                 r"\b(\d(?:\.\d)?)\s*(?:bath|ba)\b", text, flags=re.IGNORECASE
@@ -317,8 +394,12 @@ class RealPageEngine(BaseScraperEngine):
                 int(sqft_match.group(1).replace(",", "")) if sqft_match else None
             )
             rent = parse_currency(text)
-            if rent is None:
+            if rent is None and sqft is None:
                 continue
+
+            # Look for direct apply/leasing links in the card
+            apply_link = card.select_one("a[href*='onlineleasing.realpage.com'], a[href*='apply'], a[href*='lease']")
+            direct_link = str(apply_link["href"]) if apply_link and apply_link.get("href") else page_url
 
             results.append(
                 ScrapedUnitPayload(
@@ -331,8 +412,8 @@ class RealPageEngine(BaseScraperEngine):
                     gross_rent=rent,
                     net_effective_rent=rent,
                     available_date=parse_available_date(text),
-                    floorplan_name=unit_el.get_text(" ", strip=True),
-                    direct_url=page_url,
+                    floorplan_name=unit_title,
+                    direct_url=direct_link,
                 )
             )
 

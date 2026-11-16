@@ -122,7 +122,8 @@ export default function HomePage() {
       if (filters.line !== "ALL" && b.line !== filters.line) {
         return false;
       }
-      if (b.walk_time_minutes > filters.maxWalkMinutes) {
+      const walkTime = b.station_walk_minutes ?? b.walk_time_minutes;
+      if (walkTime > filters.maxWalkMinutes) {
         return false;
       }
       return true;

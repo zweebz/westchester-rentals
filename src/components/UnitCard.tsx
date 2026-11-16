@@ -6,11 +6,13 @@ import {
   Calendar,
   Clock,
   ExternalLink,
+  Footprints,
   Maximize2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Star,
+  TrainFront,
 } from "lucide-react";
 import { getMunicipalityTheme } from "@/lib/colors";
 import {
@@ -50,6 +52,25 @@ export function UnitCard({
   const pricePerSqFt = getUnitPricePerSqFt(unit);
   const estTotalWithFees = getUnitEstTotalWithFees(unit, building);
   const theme = getMunicipalityTheme(building?.city);
+
+  const commute230Park =
+    typeof building?.commute_230_park_minutes === "number"
+      ? building.commute_230_park_minutes
+      : null;
+  const commuteHudsonYards =
+    typeof building?.commute_hudson_yards_minutes === "number"
+      ? building.commute_hudson_yards_minutes
+      : null;
+  const stationWalk =
+    typeof building?.station_walk_minutes === "number"
+      ? building.station_walk_minutes
+      : typeof building?.walk_time_minutes === "number"
+      ? building.walk_time_minutes
+      : null;
+  const stationMeters =
+    typeof building?.station_walk_meters === "number"
+      ? building.station_walk_meters
+      : null;
 
   const dualEval = unit.dualEvaluation;
   const isVetoed = Boolean(dualEval?.vetoTriggered);
@@ -179,6 +200,47 @@ export function UnitCard({
             {unit.available_date ?? "Immediate"}
           </strong>
         </div>
+
+        {/* Commute & Transit Proximity Badges */}
+        {(commute230Park != null || commuteHudsonYards != null || stationWalk != null) && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {commute230Park != null && (
+              <span
+                title={`Google Routes: Morning transit commute to 230 Park Ave S takes ~${commute230Park} min (departing 8:00 AM weekday)`}
+                className="inline-flex items-center gap-1 rounded border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-300"
+              >
+                <TrainFront className="h-2.5 w-2.5 text-blue-400 shrink-0" />
+                <span>230 Park: {commute230Park}m</span>
+              </span>
+            )}
+
+            {commuteHudsonYards != null && (
+              <span
+                title={`Google Routes: Morning transit commute to 30 Hudson Yards takes ~${commuteHudsonYards} min (departing 8:00 AM weekday)`}
+                className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-300"
+              >
+                <TrainFront className="h-2.5 w-2.5 text-purple-400 shrink-0" />
+                <span>Hudson Yards: {commuteHudsonYards}m</span>
+              </span>
+            )}
+
+            {stationWalk != null && (
+              <span
+                title={
+                  building?.station
+                    ? `${stationWalk}m walk to ${building.station} station${
+                        stationMeters ? ` (${stationMeters}m)` : ""
+                      }`
+                    : `${stationWalk}m walk to station`
+                }
+                className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-800/60 px-1.5 py-0.5 text-[10px] font-medium text-slate-300"
+              >
+                <Footprints className="h-2.5 w-2.5 text-sky-400 shrink-0" />
+                <span>{stationWalk}m walk</span>
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Evaluation Scorecard Pill & Consensus Status */}
         <div className="mt-3">

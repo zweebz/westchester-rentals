@@ -126,15 +126,42 @@ export function BuildingCard({
             {building.station} &bull; {building.line}
           </span>
 
-          <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200">
+          <span
+            title={
+              typeof building.station_walk_meters === "number"
+                ? `Google Routes verified walking distance: ${building.station_walk_meters} meters to ${building.station} station`
+                : undefined
+            }
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200"
+          >
             <Clock className="h-3.5 w-3.5 text-sky-400" />
-            {building.walk_time_minutes} min walk
+            {building.station_walk_minutes ?? building.walk_time_minutes} min walk
           </span>
 
           <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-300">
             <Timer className="h-3.5 w-3.5 text-indigo-400" />
             ~{building.peak_commute_minutes}m to GCT
           </span>
+
+          {typeof building.commute_230_park_minutes === "number" && (
+            <span
+              title={`Google Routes door-to-door morning commute to 230 Park Ave S (departs 8:00 AM weekday): ${building.commute_230_park_minutes} min`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs font-medium text-blue-300"
+            >
+              <TrainFront className="h-3.5 w-3.5 text-blue-400" />
+              230 Park: {building.commute_230_park_minutes}m
+            </span>
+          )}
+
+          {typeof building.commute_hudson_yards_minutes === "number" && (
+            <span
+              title={`Google Routes door-to-door morning commute to 30 Hudson Yards (departs 8:00 AM weekday): ${building.commute_hudson_yards_minutes} min`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-purple-500/30 bg-purple-500/10 px-2.5 py-1 text-xs font-medium text-purple-300"
+            >
+              <TrainFront className="h-3.5 w-3.5 text-purple-400" />
+              Hudson Yards: {building.commute_hudson_yards_minutes}m
+            </span>
+          )}
 
           <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
             <Cat className="h-3.5 w-3.5" />

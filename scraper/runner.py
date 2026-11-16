@@ -51,6 +51,11 @@ from scraper.places import (
     GooglePlacesClient,
     enrich_building_google_reviews,
 )
+from scraper.routes import (
+    BuildingCommute,
+    GoogleRoutesClient,
+    enrich_building_routes,
+)
 
 logger = logging.getLogger("scraper.runner")
 
@@ -188,6 +193,7 @@ async def run_all_scrapers(
     dry_run: bool = False,
     building_filter: Optional[str] = None,
     new_rochelle_only: bool = False,
+    force_routes: bool = False,
 ) -> Dict[str, Any]:
     """
     Orchestrate scraping, diff-detection, Firestore persistence, and notifications
@@ -224,6 +230,7 @@ async def run_all_scrapers(
             db = None
 
     places_client = GooglePlacesClient()
+    routes_client = GoogleRoutesClient()
     all_scraped_units: List[tuple[BuildingTarget, ScrapedUnitPayload]] = []
     all_diff_events: List[UnitDiffEvent] = []
     building_status_records: List[Dict[str, Any]] = []
@@ -240,6 +247,18 @@ async def run_all_scrapers(
             )
         except Exception as exc:
             logger.warning("Places enrichment failed for %s: %s", building.name, exc)
+
+        commute_info: Optional[BuildingCommute] = None
+        try:
+            commute_info = await enrich_building_routes(
+                building=building,
+                db=db,
+                client=routes_client,
+                dry_run=dry_run,
+                force=force_routes,
+            )
+        except Exception as exc:
+            logger.warning("Routes enrichment failed for %s: %s", building.name, exc)
 
         try:
             engine = get_engine_for_building(building, criteria=SEARCH_CRITERIA)
@@ -283,6 +302,7 @@ async def run_all_scrapers(
                     "max_rent": max_rent,
                     "notes": notes,
                     "google_review": google_review,
+                    "commute": commute_info,
                 }
             )
 
@@ -304,6 +324,7 @@ async def run_all_scrapers(
                     "max_rent": None,
                     "notes": str(exc)[:40],
                     "google_review": google_review,
+                    "commute": commute_info,
                 }
             )
 
@@ -387,9 +408,9 @@ def _print_run_summary(
 
     # 1. High-level Building Status Table
     print(
-        f"{'Building Name':<25} | {'Status':<8} | {'Google Rating':<16} | {'2BR Units':<9} | {'2BR Price Range':<22} | {'Notes / Flags'}"
+        f"{'Building Name':<22} | {'Status':<8} | {'Google Rating':<14} | {'Commute (230P / HY / Walk)':<28} | {'2BR Units':<9} | {'2BR Price Range':<20} | {'Notes / Flags'}"
     )
-    print("-" * 124)
+    print("-" * 140)
     for rec in building_status_records:
         b = rec["building"]
         st = rec["status"]
@@ -411,11 +432,32 @@ def _print_run_summary(
         else:
             google_str = "N/A"
 
+        commute = rec.get("commute")
+        if commute:
+            p230 = (
+                f"{commute.commute_230_park_minutes}m"
+                if commute.commute_230_park_minutes is not None
+                else "--"
+            )
+            phy = (
+                f"{commute.commute_hudson_yards_minutes}m"
+                if commute.commute_hudson_yards_minutes is not None
+                else "--"
+            )
+            pwalk = (
+                f"{commute.station_walk_minutes}m"
+                if commute.station_walk_minutes is not None
+                else "--"
+            )
+            commute_str = f"230P:{p230} | HY:{phy} | Stn:{pwalk}"
+        else:
+            commute_str = "N/A"
+
         notes = rec["notes"]
         print(
-            f"{b.name[:25]:<25} | {st:<8} | {google_str:<16} | {cnt:<9} | {price_range:<22} | {notes}"
+            f"{b.name[:22]:<22} | {st:<8} | {google_str:<14} | {commute_str:<28} | {cnt:<9} | {price_range:<20} | {notes}"
         )
-    print("-" * 124)
+    print("-" * 140)
 
     # 2. Detailed 2BR Unit Extraction Table
     if all_scraped_units:
@@ -472,6 +514,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Run scrapers exclusively for the 16 target New Rochelle luxury buildings.",
     )
+    parser.add_argument(
+        "--force-routes",
+        action="store_true",
+        help="Force recomputation of Google Routes transit and walk times, bypassing 30-day cache.",
+    )
     return parser.parse_args(argv)
 
 
@@ -488,6 +535,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             dry_run=args.dry_run,
             building_filter=args.building,
             new_rochelle_only=args.new_rochelle,
+            force_routes=args.force_routes,
         )
     )
     if summary["total_2br_units"] == 0:

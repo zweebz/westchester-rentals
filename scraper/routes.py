@@ -6,7 +6,7 @@ Queries Google Routes API v2 endpoint:
 
 Computes door-to-door morning commute times for target luxury buildings:
 1. Transit to Zachary's office: 230 Park Ave S, New York, NY 10003 (8:00 AM NY time)
-2. Transit to Ima's office: 30 Hudson Yards, New York, NY 10001 (8:00 AM NY time)
+2. Transit to Ima's office: 611 5th Ave, New York, NY 10022 (Saks Fifth Avenue, 8:00 AM NY time)
 3. Pedestrian walking route to the building's Metro-North train station
 
 Results are cached in Firestore on `buildings/{slug}` with a 30-day TTL to minimize API calls.
@@ -36,7 +36,7 @@ ROUTES_API_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 ROUTES_FIELD_MASK = "routes.duration,routes.distanceMeters"
 
 DEST_230_PARK_AVE_S = "230 Park Ave S, New York, NY 10003"
-DEST_30_HUDSON_YARDS = "30 Hudson Yards, New York, NY 10001"
+DEST_SAKS_FIFTH_AVE = "611 5th Ave, New York, NY 10022"
 
 METRO_NORTH_STATION_DESTINATIONS: Dict[str, str] = {
     "New Rochelle": "New Rochelle Station, New Rochelle, NY",
@@ -54,7 +54,7 @@ class BuildingCommute:
     """Normalized transit and walking commute times for a luxury building."""
 
     commute_230_park_minutes: Optional[int]
-    commute_hudson_yards_minutes: Optional[int]
+    commute_saks_minutes: Optional[int]
     station_walk_minutes: Optional[int]
     station_walk_meters: Optional[int]
     updated_at: Optional[str] = None
@@ -295,19 +295,19 @@ class GoogleRoutesClient:
         task_230 = self.compute_transit_route(
             origin_address, DEST_230_PARK_AVE_S, dep_time
         )
-        task_hy = self.compute_transit_route(
-            origin_address, DEST_30_HUDSON_YARDS, dep_time
+        task_saks = self.compute_transit_route(
+            origin_address, DEST_SAKS_FIFTH_AVE, dep_time
         )
         task_walk = self.compute_walking_route(origin_address, station_dest)
 
-        res_230, res_hy, (res_walk_min, res_walk_m) = await asyncio.gather(
-            task_230, task_hy, task_walk
+        res_230, res_saks, (res_walk_min, res_walk_m) = await asyncio.gather(
+            task_230, task_saks, task_walk
         )
 
         now_iso = datetime.now(timezone.utc).isoformat()
         return BuildingCommute(
             commute_230_park_minutes=res_230,
-            commute_hudson_yards_minutes=res_hy,
+            commute_saks_minutes=res_saks,
             station_walk_minutes=res_walk_min,
             station_walk_meters=res_walk_m,
             updated_at=now_iso,
@@ -342,9 +342,7 @@ async def enrich_building_routes(
                     )
                     return BuildingCommute(
                         commute_230_park_minutes=data.get("commute_230_park_minutes"),
-                        commute_hudson_yards_minutes=data.get(
-                            "commute_hudson_yards_minutes"
-                        ),
+                        commute_saks_minutes=data.get("commute_saks_minutes"),
                         station_walk_minutes=data.get("station_walk_minutes"),
                         station_walk_meters=data.get("station_walk_meters"),
                         updated_at=cached_updated_at,
@@ -370,10 +368,10 @@ async def enrich_building_routes(
     # 3. Dry-Run Handling
     if dry_run or db is None:
         logger.info(
-            "[DRY-RUN] Computed Routes for %s: 230 Park=%s min, Hudson Yards=%s min, Station Walk=%s min (%s m)",
+            "[DRY-RUN] Computed Routes for %s: 230 Park=%s min, Saks 5th Ave=%s min, Station Walk=%s min (%s m)",
             building.name,
             commute.commute_230_park_minutes,
-            commute.commute_hudson_yards_minutes,
+            commute.commute_saks_minutes,
             commute.station_walk_minutes,
             commute.station_walk_meters,
         )
@@ -384,7 +382,7 @@ async def enrich_building_routes(
         now_iso = commute.updated_at or datetime.now(timezone.utc).isoformat()
         payload = {
             "commute_230_park_minutes": commute.commute_230_park_minutes,
-            "commute_hudson_yards_minutes": commute.commute_hudson_yards_minutes,
+            "commute_saks_minutes": commute.commute_saks_minutes,
             "station_walk_minutes": commute.station_walk_minutes,
             "station_walk_meters": commute.station_walk_meters,
             "commute_updated_at": now_iso,
@@ -392,10 +390,10 @@ async def enrich_building_routes(
         # Critical Firestore rule: merge=True, never overwrite reviews or evaluations
         db.collection("buildings").document(building.slug).set(payload, merge=True)
         logger.info(
-            "Updated Routes in Firestore for %s: 230 Park=%s min, Hudson Yards=%s min, Station Walk=%s min (%s m)",
+            "Updated Routes in Firestore for %s: 230 Park=%s min, Saks 5th Ave=%s min, Station Walk=%s min (%s m)",
             building.name,
             commute.commute_230_park_minutes,
-            commute.commute_hudson_yards_minutes,
+            commute.commute_saks_minutes,
             commute.station_walk_minutes,
             commute.station_walk_meters,
         )

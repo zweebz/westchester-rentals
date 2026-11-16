@@ -153,13 +153,13 @@ export function BuildingCard({
             </span>
           )}
 
-          {typeof building.commute_hudson_yards_minutes === "number" && (
+          {typeof building.commute_saks_minutes === "number" && (
             <span
-              title={`Google Routes door-to-door morning commute to 30 Hudson Yards (departs 8:00 AM weekday): ${building.commute_hudson_yards_minutes} min`}
+              title={`Google Routes door-to-door morning commute to Saks Fifth Avenue (611 5th Ave, departs 8:00 AM weekday): ${building.commute_saks_minutes} min`}
               className="inline-flex items-center gap-1.5 rounded-md border border-purple-500/30 bg-purple-500/10 px-2.5 py-1 text-xs font-medium text-purple-300"
             >
               <TrainFront className="h-3.5 w-3.5 text-purple-400" />
-              Hudson Yards: {building.commute_hudson_yards_minutes}m
+              Saks 5th Ave: {building.commute_saks_minutes}m
             </span>
           )}
 

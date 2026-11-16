@@ -57,9 +57,9 @@ export function UnitCard({
     typeof building?.commute_230_park_minutes === "number"
       ? building.commute_230_park_minutes
       : null;
-  const commuteHudsonYards =
-    typeof building?.commute_hudson_yards_minutes === "number"
-      ? building.commute_hudson_yards_minutes
+  const commuteSaks =
+    typeof building?.commute_saks_minutes === "number"
+      ? building.commute_saks_minutes
       : null;
   const stationWalk =
     typeof building?.station_walk_minutes === "number"
@@ -202,7 +202,7 @@ export function UnitCard({
         </div>
 
         {/* Commute & Transit Proximity Badges */}
-        {(commute230Park != null || commuteHudsonYards != null || stationWalk != null) && (
+        {(commute230Park != null || commuteSaks != null || stationWalk != null) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {commute230Park != null && (
               <span
@@ -214,13 +214,13 @@ export function UnitCard({
               </span>
             )}
 
-            {commuteHudsonYards != null && (
+            {commuteSaks != null && (
               <span
-                title={`Google Routes: Morning transit commute to 30 Hudson Yards takes ~${commuteHudsonYards} min (departing 8:00 AM weekday)`}
+                title={`Google Routes: Morning transit commute to Saks Fifth Avenue (611 5th Ave) takes ~${commuteSaks} min (departing 8:00 AM weekday)`}
                 className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-300"
               >
                 <TrainFront className="h-2.5 w-2.5 text-purple-400 shrink-0" />
-                <span>Hudson Yards: {commuteHudsonYards}m</span>
+                <span>Saks 5th Ave: {commuteSaks}m</span>
               </span>
             )}
 

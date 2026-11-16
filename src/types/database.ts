@@ -149,7 +149,7 @@ export interface Building {
   google_reviews_updated_at?: string | null;
   // Google Routes API commute integration
   commute_230_park_minutes?: number | null;
-  commute_hudson_yards_minutes?: number | null;
+  commute_saks_minutes?: number | null;
   station_walk_minutes?: number | null;
   station_walk_meters?: number | null;
   commute_updated_at?: string | null;

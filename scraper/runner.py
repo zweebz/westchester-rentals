@@ -408,9 +408,9 @@ def _print_run_summary(
 
     # 1. High-level Building Status Table
     print(
-        f"{'Building Name':<22} | {'Status':<8} | {'Google Rating':<14} | {'Commute (230P / HY / Walk)':<28} | {'2BR Units':<9} | {'2BR Price Range':<20} | {'Notes / Flags'}"
+        f"{'Building Name':<22} | {'Status':<8} | {'Google Rating':<14} | {'Commute (230P / Saks / Walk)':<30} | {'2BR Units':<9} | {'2BR Price Range':<20} | {'Notes / Flags'}"
     )
-    print("-" * 140)
+    print("-" * 142)
     for rec in building_status_records:
         b = rec["building"]
         st = rec["status"]
@@ -439,9 +439,9 @@ def _print_run_summary(
                 if commute.commute_230_park_minutes is not None
                 else "--"
             )
-            phy = (
-                f"{commute.commute_hudson_yards_minutes}m"
-                if commute.commute_hudson_yards_minutes is not None
+            psaks = (
+                f"{commute.commute_saks_minutes}m"
+                if commute.commute_saks_minutes is not None
                 else "--"
             )
             pwalk = (
@@ -449,15 +449,15 @@ def _print_run_summary(
                 if commute.station_walk_minutes is not None
                 else "--"
             )
-            commute_str = f"230P:{p230} | HY:{phy} | Stn:{pwalk}"
+            commute_str = f"230P:{p230} | Saks:{psaks} | Stn:{pwalk}"
         else:
             commute_str = "N/A"
 
         notes = rec["notes"]
         print(
-            f"{b.name[:22]:<22} | {st:<8} | {google_str:<14} | {commute_str:<28} | {cnt:<9} | {price_range:<20} | {notes}"
+            f"{b.name[:22]:<22} | {st:<8} | {google_str:<14} | {commute_str:<30} | {cnt:<9} | {price_range:<20} | {notes}"
         )
-    print("-" * 140)
+    print("-" * 142)
 
     # 2. Detailed 2BR Unit Extraction Table
     if all_scraped_units:

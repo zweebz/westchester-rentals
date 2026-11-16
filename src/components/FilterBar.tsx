@@ -7,6 +7,7 @@ import {
   HeartHandshake,
   MapPin,
   RotateCcw,
+  Star,
   TrainFront,
 } from "lucide-react";
 import { SortControls } from "@/components/SortControls";
@@ -84,6 +85,7 @@ export function FilterBar({
       maxWalkMinutes: DEFAULT_MAX_WALK_MINUTES,
       aprilWindowOnly: false,
       mutualShortlistOnly: false,
+      favoritesOnly: false,
       selectedBuildingSlug: null,
       sortBy: "price",
       sortDirection: "asc",
@@ -248,6 +250,29 @@ export function FilterBar({
             >
               <HeartHandshake className="h-3.5 w-3.5" />
               Mutual Shortlist
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...filters,
+                  favoritesOnly: !filters.favoritesOnly,
+                })
+              }
+              aria-pressed={filters.favoritesOnly}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                filters.favoritesOnly
+                  ? "border-amber-500/60 bg-amber-500/20 text-amber-200"
+                  : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+              }`}
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  filters.favoritesOnly ? "fill-amber-400 text-amber-400" : ""
+                }`}
+              />
+              Show Favorites
             </button>
           </div>
         </div>

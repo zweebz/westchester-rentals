@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs } from "firebase/firestore";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { collection, doc, getDocs, setDoc } from "firebase/firestore";
 import {
   Building2,
   Calendar,
@@ -38,6 +38,7 @@ export default function HomePage() {
     maxWalkMinutes: DEFAULT_MAX_WALK_MINUTES,
     aprilWindowOnly: false,
     mutualShortlistOnly: false,
+    favoritesOnly: false,
     selectedBuildingSlug: null,
     sortBy: "price",
     sortDirection: "asc",
@@ -127,6 +128,9 @@ export default function HomePage() {
       if (walkTime > filters.maxWalkMinutes) {
         return false;
       }
+      if (filters.favoritesOnly && b.is_favorite !== true) {
+        return false;
+      }
       return true;
     });
   }, [
@@ -135,6 +139,7 @@ export default function HomePage() {
     filters.buildingSlugs,
     filters.line,
     filters.maxWalkMinutes,
+    filters.favoritesOnly,
   ]);
 
   const filteredBuildingSlugs = useMemo(
@@ -194,21 +199,53 @@ export default function HomePage() {
     );
   }, [filteredUnits, filters.sortBy, filters.sortDirection, buildingMap]);
 
+  const handleToggleFavorite = useCallback(
+    async (buildingSlug: string) => {
+      const target = buildingsBySlug.get(buildingSlug);
+      if (!target) return;
+
+      const previousValue = Boolean(target.is_favorite);
+      const nextValue = !previousValue;
+
+      // Optimistic local state update
+      setBuildings((prev) =>
+        prev.map((b) =>
+          b.slug === buildingSlug ? { ...b, is_favorite: nextValue } : b
+        )
+      );
+
+      if (!db) return;
+
+      try {
+        await setDoc(
+          doc(db, "buildings", buildingSlug),
+          { is_favorite: nextValue },
+          { merge: true }
+        );
+      } catch (err) {
+        console.error(
+          `Failed to persist favorite status for ${buildingSlug}:`,
+          err
+        );
+        // Revert optimistic update on failure
+        setBuildings((prev) =>
+          prev.map((b) =>
+            b.slug === buildingSlug ? { ...b, is_favorite: previousValue } : b
+          )
+        );
+      }
+    },
+    [buildingsBySlug]
+  );
+
   return (
     <main className="mx-auto max-w-7xl px-6 py-10">
       {/* Header Banner */}
       <header className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-8 shadow-xl backdrop-blur">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
-              Westchester Luxury 2BR Tracker
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-slate-400">
-              Google Cloud Firestore-backed apartment discovery, Grand Central
-              commute analysis, and dual-reviewer evaluation system for Zachary
-              &amp; Ima.
-            </p>
-          </div>
+          <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Westchester Luxury 2BR Tracker
+          </h1>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
@@ -316,6 +353,7 @@ export default function HomePage() {
                 key={unit.id}
                 unit={unit}
                 building={buildingsBySlug.get(unit.building_slug)}
+                onToggleFavorite={handleToggleFavorite}
               />
             ))}
           </div>
@@ -343,6 +381,7 @@ export default function HomePage() {
           onSelectBuilding={(slug) =>
             setFilters({ ...filters, selectedBuildingSlug: slug })
           }
+          onToggleFavorite={handleToggleFavorite}
         />
       </section>
     </main>

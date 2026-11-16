@@ -141,6 +141,7 @@ export interface Building {
   amenity_fee_annual: number | null;
   website_url: string;
   scraper_engine: ScraperEngine;
+  is_favorite?: boolean;
   // Google Reviews & Places API integration
   google_rating?: number | null;
   google_review_count?: number | null;
@@ -205,6 +206,7 @@ export interface FilterState {
   maxWalkMinutes: number;
   aprilWindowOnly: boolean;
   mutualShortlistOnly: boolean;
+  favoritesOnly: boolean;
   selectedBuildingSlug: string | null;
   sortBy: UnitSortOption;
   sortDirection: SortDirection;

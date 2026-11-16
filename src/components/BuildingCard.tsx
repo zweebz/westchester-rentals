@@ -11,6 +11,7 @@ import {
   Timer,
   TrainFront,
 } from "lucide-react";
+import { FavoriteStarButton } from "@/components/FavoriteStarButton";
 import { getMunicipalityTheme } from "@/lib/colors";
 import type { Building, MetroNorthLine, ScraperEngine } from "@/types/database";
 
@@ -33,6 +34,7 @@ interface BuildingCardProps {
   unitCount: number;
   isSelected: boolean;
   onSelectBuilding: (slug: string | null) => void;
+  onToggleFavorite?: (slug: string) => void;
 }
 
 export function BuildingCard({
@@ -40,6 +42,7 @@ export function BuildingCard({
   unitCount,
   isSelected,
   onSelectBuilding,
+  onToggleFavorite,
 }: BuildingCardProps) {
   const theme = getMunicipalityTheme(building.city);
 
@@ -113,6 +116,14 @@ export function BuildingCard({
               {building.address}
             </p>
           </div>
+
+          {onToggleFavorite && (
+            <FavoriteStarButton
+              isFavorite={Boolean(building.is_favorite)}
+              buildingName={building.name}
+              onToggle={() => onToggleFavorite(building.slug)}
+            />
+          )}
         </div>
 
         {/* Transit, Walk Time, Peak GCT Commute & 2-Cat Badges */}

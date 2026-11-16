@@ -9,6 +9,7 @@ interface BuildingGridProps {
   units: Unit[];
   selectedBuildingSlug: string | null;
   onSelectBuilding: (slug: string | null) => void;
+  onToggleFavorite?: (slug: string) => void;
 }
 
 export function BuildingGrid({
@@ -16,6 +17,7 @@ export function BuildingGrid({
   units,
   selectedBuildingSlug,
   onSelectBuilding,
+  onToggleFavorite,
 }: BuildingGridProps) {
   if (buildings.length === 0) {
     return (
@@ -45,6 +47,7 @@ export function BuildingGrid({
             unitCount={unitCount}
             isSelected={selectedBuildingSlug === building.slug}
             onSelectBuilding={onSelectBuilding}
+            onToggleFavorite={onToggleFavorite}
           />
         );
       })}

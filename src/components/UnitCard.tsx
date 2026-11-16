@@ -14,6 +14,7 @@ import {
   Star,
   TrainFront,
 } from "lucide-react";
+import { FavoriteStarButton } from "@/components/FavoriteStarButton";
 import { getMunicipalityTheme } from "@/lib/colors";
 import {
   getUnitPricePerSqFt,
@@ -28,6 +29,7 @@ interface UnitCardProps {
   googleRating?: number | null;
   googleReviewCount?: number | null;
   googleMapsUrl?: string | null;
+  onToggleFavorite?: (slug: string) => void;
 }
 
 export function isWithinAprilTargetWindow(dateStr: string | null): boolean {
@@ -41,6 +43,7 @@ export function UnitCard({
   googleRating: googleRatingProp,
   googleReviewCount: googleReviewCountProp,
   googleMapsUrl: googleMapsUrlProp,
+  onToggleFavorite,
 }: UnitCardProps) {
   const rating = googleRatingProp ?? building?.google_rating ?? null;
   const reviewCount = googleReviewCountProp ?? building?.google_review_count ?? null;
@@ -113,16 +116,27 @@ export function UnitCard({
             )}
           </div>
 
-          <a
-            href={unit.direct_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open portal listing"
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-sky-300 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-white"
-          >
-            Listing
-            <ExternalLink className="h-3 w-3" />
-          </a>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onToggleFavorite && (
+              <FavoriteStarButton
+                isFavorite={Boolean(building?.is_favorite)}
+                buildingName={building?.name ?? unit.building_slug}
+                onToggle={() => onToggleFavorite(unit.building_slug)}
+                size="sm"
+              />
+            )}
+
+            <a
+              href={unit.direct_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open portal listing"
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-sky-300 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-white"
+            >
+              Listing
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
         </div>
 
         {/* Building & Unit Identification (Flipped Hierarchy) */}

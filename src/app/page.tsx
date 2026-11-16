@@ -139,18 +139,12 @@ export default function HomePage() {
     [filteredBuildings]
   );
 
-  const filteredUnits = useMemo(() => {
-    return units.filter((u) => {
-      if (!u.is_active) return false;
-      if (!filteredBuildingSlugs.has(u.building_slug)) return false;
+  const activeUnits = useMemo(() => {
+    return units.filter((u) => u.is_active);
+  }, [units]);
 
-      if (
-        filters.selectedBuildingSlug &&
-        u.building_slug !== filters.selectedBuildingSlug
-      ) {
-        return false;
-      }
-
+  const unitsMatchingToggles = useMemo(() => {
+    return activeUnits.filter((u) => {
       if (
         filters.aprilWindowOnly &&
         !isWithinAprilTargetWindow(u.available_date)
@@ -167,12 +161,25 @@ export default function HomePage() {
 
       return true;
     });
+  }, [activeUnits, filters.aprilWindowOnly, filters.mutualShortlistOnly]);
+
+  const filteredUnits = useMemo(() => {
+    return unitsMatchingToggles.filter((u) => {
+      if (!filteredBuildingSlugs.has(u.building_slug)) return false;
+
+      if (
+        filters.selectedBuildingSlug &&
+        u.building_slug !== filters.selectedBuildingSlug
+      ) {
+        return false;
+      }
+
+      return true;
+    });
   }, [
-    units,
+    unitsMatchingToggles,
     filteredBuildingSlugs,
     filters.selectedBuildingSlug,
-    filters.aprilWindowOnly,
-    filters.mutualShortlistOnly,
   ]);
 
   const sortedUnits = useMemo(() => {
@@ -180,21 +187,21 @@ export default function HomePage() {
   }, [filteredUnits, filters.sortBy, buildingMap]);
 
   const mutualShortlistCount = useMemo(() => {
-    return units.filter(
+    return activeUnits.filter(
       (u) =>
         u.evaluations?.zach?.status === "Shortlist" &&
         u.evaluations?.ima?.status === "Shortlist"
     ).length;
-  }, [units]);
+  }, [activeUnits]);
 
   const topContendersCount = useMemo(() => {
-    return units.filter(
+    return activeUnits.filter(
       (u) =>
         !u.dualEvaluation?.vetoTriggered &&
         u.dualEvaluation?.status === "consensus_ready" &&
         u.dualEvaluation?.tier === "Top Contender"
     ).length;
-  }, [units]);
+  }, [activeUnits]);
 
   return (
     <main className="mx-auto max-w-7xl px-6 py-10">
@@ -281,7 +288,7 @@ export default function HomePage() {
         onChange={setFilters}
         totalBuildings={buildings.length}
         filteredBuildingsCount={filteredBuildings.length}
-        totalUnits={units.length}
+        totalUnits={activeUnits.length}
         filteredUnitsCount={filteredUnits.length}
       />
 
@@ -384,7 +391,7 @@ export default function HomePage() {
 
         <BuildingGrid
           buildings={filteredBuildings}
-          units={units}
+          units={unitsMatchingToggles}
           selectedBuildingSlug={filters.selectedBuildingSlug}
           onSelectBuilding={(slug) =>
             setFilters({ ...filters, selectedBuildingSlug: slug })

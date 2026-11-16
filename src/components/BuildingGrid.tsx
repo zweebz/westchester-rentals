@@ -35,7 +35,7 @@ export function BuildingGrid({
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
       {buildings.map((building) => {
         const unitCount = units.filter(
-          (u) => u.building_slug === building.slug
+          (u) => u.is_active && u.building_slug === building.slug
         ).length;
 
         return (

@@ -2,6 +2,7 @@
 
 import {
   ArrowUpDown,
+  Building2,
   CalendarCheck2,
   Footprints,
   HeartHandshake,
@@ -12,6 +13,7 @@ import {
 import { getMunicipalityTheme } from "@/lib/colors";
 import { SORT_OPTIONS } from "@/lib/pricing";
 import type {
+  Building,
   FilterState,
   MetroNorthLine,
   UnitSortOption,
@@ -39,6 +41,7 @@ const METRO_NORTH_LINES: Array<MetroNorthLine | "ALL"> = [
 interface FilterBarProps {
   filters: FilterState;
   onChange: (next: FilterState) => void;
+  buildings: Building[];
   totalBuildings: number;
   filteredBuildingsCount: number;
   totalUnits: number;
@@ -48,6 +51,7 @@ interface FilterBarProps {
 export function FilterBar({
   filters,
   onChange,
+  buildings,
   totalBuildings,
   filteredBuildingsCount,
   totalUnits,
@@ -61,9 +65,22 @@ export function FilterBar({
     onChange({ ...filters, cities: nextCities });
   };
 
+  const toggleBuilding = (slug: string) => {
+    const exists = filters.buildingSlugs.includes(slug);
+    const nextSlugs = exists
+      ? filters.buildingSlugs.filter((s) => s !== slug)
+      : [...filters.buildingSlugs, slug];
+    onChange({ ...filters, buildingSlugs: nextSlugs });
+  };
+
+  const sortedBuildings = [...buildings].sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+
   const resetFilters = () => {
     onChange({
       cities: [],
+      buildingSlugs: [],
       line: "ALL",
       maxWalkMinutes: 15,
       aprilWindowOnly: false,
@@ -249,6 +266,34 @@ export function FilterBar({
               <HeartHandshake className="h-3.5 w-3.5" />
               Mutual Shortlist
             </button>
+          </div>
+        </div>
+
+        {/* Building Name Multi-Select */}
+        <div className="border-t border-slate-800/80 pt-5 lg:col-span-12">
+          <label className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-400">
+            <Building2 className="h-3.5 w-3.5 text-sky-400" />
+            Building Name (Multi-Select)
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {sortedBuildings.map((building) => {
+              const active = filters.buildingSlugs.includes(building.slug);
+              const theme = getMunicipalityTheme(building.city);
+              return (
+                <button
+                  key={building.slug}
+                  type="button"
+                  onClick={() => toggleBuilding(building.slug)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? theme.filterActive
+                      : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                  }`}
+                >
+                  {building.name}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

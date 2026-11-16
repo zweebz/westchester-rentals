@@ -183,6 +183,7 @@ export type UnitSortOption =
 
 export interface FilterState {
   cities: WestchesterCity[];
+  buildingSlugs: string[];
   line: MetroNorthLine | "ALL";
   maxWalkMinutes: number;
   aprilWindowOnly: boolean;

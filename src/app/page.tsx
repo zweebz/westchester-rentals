@@ -7,11 +7,7 @@ import {
   Building2,
   Calendar,
   Cat,
-  Database,
-  HeartHandshake,
   Layers,
-  Star,
-  Users,
   X,
 } from "lucide-react";
 import { BuildingGrid } from "@/components/BuildingGrid";
@@ -21,7 +17,7 @@ import {
   UnitCard,
 } from "@/components/UnitCard";
 import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
-import { db, isFirebaseConfigured } from "@/lib/firebase";
+import { db } from "@/lib/firebase";
 import { sortUnits, SORT_OPTIONS } from "@/lib/pricing";
 import { getOfflineEvaluation } from "@/lib/scoring";
 import type {
@@ -34,12 +30,10 @@ import type {
 export default function HomePage() {
   const [buildings, setBuildings] = useState<Building[]>(SEED_BUILDINGS);
   const [units, setUnits] = useState<Unit[]>(SEED_UNITS);
-  const [firestoreStatus, setFirestoreStatus] = useState<
-    "connecting" | "live" | "fallback"
-  >(isFirebaseConfigured ? "connecting" : "fallback");
 
   const [filters, setFilters] = useState<FilterState>({
     cities: [],
+    buildingSlugs: [],
     line: "ALL",
     maxWalkMinutes: 15,
     aprilWindowOnly: false,
@@ -59,7 +53,6 @@ export default function HomePage() {
 
     const firestoreDb = db;
     if (!firestoreDb) {
-      setFirestoreStatus("fallback");
       return;
     }
 
@@ -94,13 +87,8 @@ export default function HomePage() {
           });
           setUnits(loadedUnits);
         }
-
-        setFirestoreStatus("live");
       } catch (err) {
         console.warn("Using local seed fallback (Firestore fetch error):", err);
-        if (!cancelled) {
-          setFirestoreStatus("fallback");
-        }
       }
     }
 
@@ -124,6 +112,12 @@ export default function HomePage() {
       if (filters.cities.length > 0 && !filters.cities.includes(b.city)) {
         return false;
       }
+      if (
+        filters.buildingSlugs.length > 0 &&
+        !filters.buildingSlugs.includes(b.slug)
+      ) {
+        return false;
+      }
       if (filters.line !== "ALL" && b.line !== filters.line) {
         return false;
       }
@@ -132,7 +126,13 @@ export default function HomePage() {
       }
       return true;
     });
-  }, [buildings, filters.cities, filters.line, filters.maxWalkMinutes]);
+  }, [
+    buildings,
+    filters.cities,
+    filters.buildingSlugs,
+    filters.line,
+    filters.maxWalkMinutes,
+  ]);
 
   const filteredBuildingSlugs = useMemo(
     () => new Set(filteredBuildings.map((b) => b.slug)),
@@ -186,48 +186,12 @@ export default function HomePage() {
     return sortUnits(filteredUnits, filters.sortBy, buildingMap);
   }, [filteredUnits, filters.sortBy, buildingMap]);
 
-  const mutualShortlistCount = useMemo(() => {
-    return activeUnits.filter(
-      (u) =>
-        u.evaluations?.zach?.status === "Shortlist" &&
-        u.evaluations?.ima?.status === "Shortlist"
-    ).length;
-  }, [activeUnits]);
-
-  const topContendersCount = useMemo(() => {
-    return activeUnits.filter(
-      (u) =>
-        !u.dualEvaluation?.vetoTriggered &&
-        u.dualEvaluation?.status === "consensus_ready" &&
-        u.dualEvaluation?.tier === "Top Contender"
-    ).length;
-  }, [activeUnits]);
-
   return (
     <main className="mx-auto max-w-7xl px-6 py-10">
       {/* Header Banner */}
       <header className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-8 shadow-xl backdrop-blur">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
           <div>
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-                <Database className="h-3.5 w-3.5" />
-                {firestoreStatus === "live"
-                  ? "Cloud Firestore Connected"
-                  : firestoreStatus === "connecting"
-                  ? "Connecting to Firestore..."
-                  : "Firestore Seed Ready"}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200">
-                <Star className="h-3.5 w-3.5 fill-emerald-400 text-emerald-400" />
-                {topContendersCount} Top Contenders
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-200">
-                <HeartHandshake className="h-3.5 w-3.5 text-rose-400" />
-                {mutualShortlistCount} Mutual Shortlisted
-              </span>
-            </div>
-
             <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
               Westchester Luxury 2BR Tracker
             </h1>
@@ -238,7 +202,7 @@ export default function HomePage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <Calendar className="h-4 w-4 text-sky-400" />
@@ -268,16 +232,6 @@ export default function HomePage() {
                 2 Cats Allowed
               </p>
             </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <Users className="h-4 w-4 text-emerald-400" />
-                Dual Reviewers
-              </div>
-              <p className="mt-1 text-sm font-semibold text-white">
-                Zach &amp; Ima
-              </p>
-            </div>
           </div>
         </div>
       </header>
@@ -286,6 +240,7 @@ export default function HomePage() {
       <FilterBar
         filters={filters}
         onChange={setFilters}
+        buildings={buildings}
         totalBuildings={buildings.length}
         filteredBuildingsCount={filteredBuildings.length}
         totalUnits={activeUnits.length}

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ArrowUpDown,
   Building2,
   CalendarCheck2,
   Footprints,
@@ -10,13 +9,12 @@ import {
   RotateCcw,
   TrainFront,
 } from "lucide-react";
+import { SortControls } from "@/components/SortControls";
 import { getMunicipalityTheme } from "@/lib/colors";
-import { SORT_OPTIONS } from "@/lib/pricing";
 import type {
   Building,
   FilterState,
   MetroNorthLine,
-  UnitSortOption,
   WestchesterCity,
 } from "@/types/database";
 
@@ -86,7 +84,8 @@ export function FilterBar({
       aprilWindowOnly: false,
       mutualShortlistOnly: false,
       selectedBuildingSlug: null,
-      sortBy: "rent_asc",
+      sortBy: "price",
+      sortDirection: "asc",
     });
   };
 
@@ -107,33 +106,16 @@ export function FilterBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Sort By Dropdown */}
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="sort-by-select"
-              className="flex items-center gap-1.5 text-xs font-medium text-slate-400"
-            >
-              <ArrowUpDown className="h-3.5 w-3.5 text-sky-400" />
-              Sort By:
-            </label>
-            <select
-              id="sort-by-select"
-              value={filters.sortBy}
-              onChange={(e) =>
-                onChange({
-                  ...filters,
-                  sortBy: e.target.value as UnitSortOption,
-                })
-              }
-              className="rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-sm transition hover:border-slate-600 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-            >
-              {SORT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Sort By Category + Direction Toggle */}
+          <SortControls
+            selectId="sort-by-select"
+            label="Sort By:"
+            sortBy={filters.sortBy}
+            sortDirection={filters.sortDirection}
+            onSortChange={(sortBy, sortDirection) =>
+              onChange({ ...filters, sortBy, sortDirection })
+            }
+          />
 
           <button
             type="button"

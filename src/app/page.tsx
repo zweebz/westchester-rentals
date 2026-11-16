@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { collection, getDocs } from "firebase/firestore";
 import {
-  ArrowUpDown,
   Building2,
   Calendar,
   Cat,
@@ -12,19 +11,19 @@ import {
 } from "lucide-react";
 import { BuildingGrid } from "@/components/BuildingGrid";
 import { FilterBar } from "@/components/FilterBar";
+import { SortControls } from "@/components/SortControls";
 import {
   isWithinAprilTargetWindow,
   UnitCard,
 } from "@/components/UnitCard";
 import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
 import { db } from "@/lib/firebase";
-import { sortUnits, SORT_OPTIONS } from "@/lib/pricing";
+import { sortUnits } from "@/lib/pricing";
 import { getOfflineEvaluation } from "@/lib/scoring";
 import type {
   Building,
   FilterState,
   Unit,
-  UnitSortOption,
 } from "@/types/database";
 
 export default function HomePage() {
@@ -39,7 +38,8 @@ export default function HomePage() {
     aprilWindowOnly: false,
     mutualShortlistOnly: false,
     selectedBuildingSlug: null,
-    sortBy: "rent_asc",
+    sortBy: "price",
+    sortDirection: "asc",
   });
 
   useEffect(() => {
@@ -185,8 +185,13 @@ export default function HomePage() {
   ]);
 
   const sortedUnits = useMemo(() => {
-    return sortUnits(filteredUnits, filters.sortBy, buildingMap);
-  }, [filteredUnits, filters.sortBy, buildingMap]);
+    return sortUnits(
+      filteredUnits,
+      filters.sortBy,
+      buildingMap,
+      filters.sortDirection
+    );
+  }, [filteredUnits, filters.sortBy, filters.sortDirection, buildingMap]);
 
   return (
     <main className="mx-auto max-w-7xl px-6 py-10">
@@ -280,32 +285,16 @@ export default function HomePage() {
               </button>
             )}
 
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="inspector-sort-select"
-                className="flex items-center gap-1 text-xs text-slate-400"
-              >
-                <ArrowUpDown className="h-3.5 w-3.5 text-sky-400" />
-                Sort:
-              </label>
-              <select
-                id="inspector-sort-select"
-                value={filters.sortBy}
-                onChange={(e) =>
-                  setFilters({
-                    ...filters,
-                    sortBy: e.target.value as UnitSortOption,
-                  })
-                }
-                className="rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-xs font-medium text-slate-200 shadow-sm transition hover:border-slate-600 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <SortControls
+              selectId="inspector-sort-select"
+              label="Sort:"
+              sortBy={filters.sortBy}
+              sortDirection={filters.sortDirection}
+              onSortChange={(sortBy, sortDirection) =>
+                setFilters({ ...filters, sortBy, sortDirection })
+              }
+              compact
+            />
           </div>
         </div>
 

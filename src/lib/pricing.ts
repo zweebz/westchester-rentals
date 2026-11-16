@@ -1,18 +1,29 @@
-import type { Building, Unit, UnitSortOption } from "@/types/database";
+import type { Building, SortDirection, Unit, UnitSortOption } from "@/types/database";
 import { calculateReviewerTotal } from "@/lib/scoring";
 
-export const SORT_OPTIONS: { label: string; value: UnitSortOption }[] = [
-  { label: "Scorecard: Highest Composite", value: "composite_desc" },
-  { label: "Scorecard: Lowest Divergence (Δ)", value: "delta_asc" },
-  { label: "Gross Rent: Low to High", value: "rent_asc" },
-  { label: "Gross Rent: High to Low", value: "rent_desc" },
-  { label: "Est Total w/ Fees: Low to High", value: "total_fees_asc" },
-  { label: "Est Total w/ Fees: High to Low", value: "total_fees_desc" },
-  { label: "Price / Sq Ft: Low to High", value: "price_sqft_asc" },
-  { label: "Price / Sq Ft: High to Low", value: "price_sqft_desc" },
-  { label: "Sq Ft: High to Low", value: "sqft_desc" },
-  { label: "Sq Ft: Low to High", value: "sqft_asc" },
+export interface SortOptionConfig {
+  label: string;
+  value: UnitSortOption;
+  defaultDirection: SortDirection;
+}
+
+export const SORT_OPTIONS: SortOptionConfig[] = [
+  { label: "Price", value: "price", defaultDirection: "asc" },
+  { label: "Est. Total w/ Fees", value: "total_fees", defaultDirection: "asc" },
+  { label: "Price / Sq Ft", value: "price_sqft", defaultDirection: "asc" },
+  { label: "Google Rating", value: "google_rating", defaultDirection: "desc" },
+  { label: "Sq Ft", value: "sqft", defaultDirection: "desc" },
+  { label: "Available Date", value: "available_date", defaultDirection: "asc" },
+  { label: "Station Walk", value: "station_walk", defaultDirection: "asc" },
+  { label: "230 Park Commute", value: "commute_230_park", defaultDirection: "asc" },
+  { label: "Saks 5th Ave Commute", value: "commute_saks", defaultDirection: "asc" },
+  { label: "Scorecard Composite", value: "composite", defaultDirection: "desc" },
+  { label: "Scorecard Divergence (Δ)", value: "delta", defaultDirection: "asc" },
 ];
+
+export function getDefaultSortDirection(sortBy: UnitSortOption): SortDirection {
+  return SORT_OPTIONS.find((opt) => opt.value === sortBy)?.defaultDirection ?? "asc";
+}
 
 /**
  * Calculate price per square foot: grossRent / sqft (formatted to 2 decimal places).
@@ -113,22 +124,42 @@ function getSingleCompletedScore(unit: Unit): number | null {
 }
 
 /**
- * Sort units by the selected `UnitSortOption`.
- * Null values (e.g., "Call for Pricing" or missing sqft) always sort to the bottom
- * regardless of ascending or descending order.
+ * Parse a nullable ISO/date string to epoch milliseconds for chronological sorting.
+ */
+function parseAvailableTimestamp(rawDate: string | null | undefined): number | null {
+  if (!rawDate || typeof rawDate !== "string") return null;
+  const trimmed = rawDate.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(trimmed);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * Helper to return finite numeric value or null.
+ */
+function toFiniteNumber(val: number | null | undefined): number | null {
+  return typeof val === "number" && !Number.isNaN(val) ? val : null;
+}
+
+/**
+ * Sort units by the selected `UnitSortOption` and `SortDirection`.
+ * Null/missing values always sort to the bottom regardless of ascending or descending order.
  */
 export function sortUnits(
   units: Unit[],
   sortBy: UnitSortOption,
-  buildingMap: Map<string, Building>
+  buildingMap: Map<string, Building>,
+  sortDirection: SortDirection = getDefaultSortDirection(sortBy)
 ): Unit[] {
+  const isAscending = sortDirection === "asc";
+
   return [...units].sort((a, b) => {
-    // 1. Scorecard sorting: Highest Composite
-    if (sortBy === "composite_desc") {
+    // 1. Scorecard sorting: Composite Score
+    if (sortBy === "composite") {
       const aVetoed = Boolean(a.dualEvaluation?.vetoTriggered);
       const bVetoed = Boolean(b.dualEvaluation?.vetoTriggered);
 
-      // Rank 4: Vetoed units sort strictly to the bottom
+      // Vetoed units sort strictly to the bottom
       if (aVetoed && !bVetoed) return 1;
       if (!aVetoed && bVetoed) return -1;
       if (aVetoed && bVetoed) return a.id.localeCompare(b.id);
@@ -140,7 +171,7 @@ export function sortUnits(
       if (aReady && bReady) {
         const compA = a.dualEvaluation!.compositeScore!;
         const compB = b.dualEvaluation!.compositeScore!;
-        if (compA !== compB) return compB - compA; // Descending
+        if (compA !== compB) return isAscending ? compA - compB : compB - compA;
         // Secondary: lower divergence delta
         const deltaA = a.dualEvaluation!.divergenceDelta ?? 0;
         const deltaB = b.dualEvaluation!.divergenceDelta ?? 0;
@@ -160,7 +191,7 @@ export function sortUnits(
       if (aSingle && bSingle) {
         const scoreA = getSingleCompletedScore(a) ?? 0;
         const scoreB = getSingleCompletedScore(b) ?? 0;
-        if (scoreA !== scoreB) return scoreB - scoreA;
+        if (scoreA !== scoreB) return isAscending ? scoreA - scoreB : scoreB - scoreA;
         const rentA = getUnitGrossRent(a) ?? Infinity;
         const rentB = getUnitGrossRent(b) ?? Infinity;
         if (rentA !== rentB) return rentA - rentB;
@@ -176,8 +207,8 @@ export function sortUnits(
       return a.id.localeCompare(b.id);
     }
 
-    // 2. Scorecard sorting: Lowest Divergence (Delta)
-    if (sortBy === "delta_asc") {
+    // 2. Scorecard sorting: Divergence (Delta)
+    if (sortBy === "delta") {
       const aReady =
         !a.dualEvaluation?.vetoTriggered &&
         a.dualEvaluation?.status === "consensus_ready" &&
@@ -191,7 +222,7 @@ export function sortUnits(
       if (aReady && bReady) {
         const deltaA = a.dualEvaluation!.divergenceDelta!;
         const deltaB = b.dualEvaluation!.divergenceDelta!;
-        if (deltaA !== deltaB) return deltaA - deltaB; // Ascending delta
+        if (deltaA !== deltaB) return isAscending ? deltaA - deltaB : deltaB - deltaA;
         // Secondary tie-break: highest composite score
         const compA = a.dualEvaluation!.compositeScore ?? 0;
         const compB = b.dualEvaluation!.compositeScore ?? 0;
@@ -213,44 +244,61 @@ export function sortUnits(
       return a.id.localeCompare(b.id);
     }
 
+    const bldA = buildingMap.get(a.building_slug);
+    const bldB = buildingMap.get(b.building_slug);
+
     let valA: number | null = null;
     let valB: number | null = null;
-    let isAscending = true;
 
     switch (sortBy) {
-      case "rent_asc":
-      case "rent_desc": {
+      case "price": {
         valA = getUnitGrossRent(a);
         valB = getUnitGrossRent(b);
-        isAscending = sortBy === "rent_asc";
         break;
       }
-      case "total_fees_asc":
-      case "total_fees_desc": {
-        const bldA = buildingMap.get(a.building_slug);
-        const bldB = buildingMap.get(b.building_slug);
+      case "total_fees": {
         valA = getUnitEstTotalWithFees(a, bldA);
         valB = getUnitEstTotalWithFees(b, bldB);
-        isAscending = sortBy === "total_fees_asc";
         break;
       }
-      case "price_sqft_asc":
-      case "price_sqft_desc": {
+      case "price_sqft": {
         valA = getUnitPricePerSqFt(a);
         valB = getUnitPricePerSqFt(b);
-        isAscending = sortBy === "price_sqft_asc";
         break;
       }
-      case "sqft_desc":
-      case "sqft_asc": {
+      case "google_rating": {
+        valA = toFiniteNumber(bldA?.google_rating);
+        valB = toFiniteNumber(bldB?.google_rating);
+        break;
+      }
+      case "sqft": {
         valA = a.sqft != null && !isNaN(a.sqft) && a.sqft > 0 ? a.sqft : null;
         valB = b.sqft != null && !isNaN(b.sqft) && b.sqft > 0 ? b.sqft : null;
-        isAscending = sortBy === "sqft_asc";
+        break;
+      }
+      case "available_date": {
+        valA = parseAvailableTimestamp(a.available_date);
+        valB = parseAvailableTimestamp(b.available_date);
+        break;
+      }
+      case "station_walk": {
+        valA = toFiniteNumber(bldA?.station_walk_minutes ?? bldA?.walk_time_minutes);
+        valB = toFiniteNumber(bldB?.station_walk_minutes ?? bldB?.walk_time_minutes);
+        break;
+      }
+      case "commute_230_park": {
+        valA = toFiniteNumber(bldA?.commute_230_park_minutes);
+        valB = toFiniteNumber(bldB?.commute_230_park_minutes);
+        break;
+      }
+      case "commute_saks": {
+        valA = toFiniteNumber(bldA?.commute_saks_minutes);
+        valB = toFiniteNumber(bldB?.commute_saks_minutes);
         break;
       }
     }
 
-    // Null values always sort to the bottom regardless of order
+    // Null values always sort to the bottom regardless of ascending/descending order
     if (valA === null && valB === null) return a.id.localeCompare(b.id);
     if (valA === null) return 1;
     if (valB === null) return -1;
@@ -259,8 +307,19 @@ export function sortUnits(
       return isAscending ? valA - valB : valB - valA;
     }
 
-    // When tied on square footage in sqft_desc / sqft_asc, use lowest gross rent as secondary tie-breaker
-    if (sortBy === "sqft_desc" || sortBy === "sqft_asc") {
+    // Secondary tie-breaker for Google Rating: higher review count first
+    if (sortBy === "google_rating") {
+      const revA = toFiniteNumber(bldA?.google_review_count);
+      const revB = toFiniteNumber(bldB?.google_review_count);
+      if (revA !== null && revB !== null && revA !== revB) {
+        return revB - revA;
+      }
+      if (revA !== null && revB === null) return -1;
+      if (revA === null && revB !== null) return 1;
+    }
+
+    // Secondary tie-breaker for Sq Ft (and general numeric ties): lowest gross rent
+    if (sortBy === "sqft" || sortBy === "google_rating" || sortBy === "station_walk" || sortBy === "commute_230_park" || sortBy === "commute_saks") {
       const rentA = getUnitGrossRent(a);
       const rentB = getUnitGrossRent(b);
       if (rentA !== null && rentB !== null && rentA !== rentB) {

@@ -181,17 +181,20 @@ export interface Unit {
 
 export type ApartmentUnit = Unit;
 
+export type SortDirection = "asc" | "desc";
+
 export type UnitSortOption =
-  | "rent_asc"
-  | "rent_desc"
-  | "total_fees_asc"
-  | "total_fees_desc"
-  | "price_sqft_asc"
-  | "price_sqft_desc"
-  | "sqft_desc"
-  | "sqft_asc"
-  | "composite_desc"
-  | "delta_asc";
+  | "price"
+  | "total_fees"
+  | "price_sqft"
+  | "google_rating"
+  | "sqft"
+  | "available_date"
+  | "station_walk"
+  | "commute_230_park"
+  | "commute_saks"
+  | "composite"
+  | "delta";
 
 export interface FilterState {
   cities: WestchesterCity[];
@@ -202,4 +205,5 @@ export interface FilterState {
   mutualShortlistOnly: boolean;
   selectedBuildingSlug: string | null;
   sortBy: UnitSortOption;
+  sortDirection: SortDirection;
 }

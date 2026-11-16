@@ -196,6 +196,8 @@ export type UnitSortOption =
   | "composite"
   | "delta";
 
+export const DEFAULT_MAX_WALK_MINUTES = 25;
+
 export interface FilterState {
   cities: WestchesterCity[];
   buildingSlugs: string[];

@@ -20,10 +20,11 @@ import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
 import { db } from "@/lib/firebase";
 import { sortUnits } from "@/lib/pricing";
 import { getOfflineEvaluation } from "@/lib/scoring";
-import type {
-  Building,
-  FilterState,
-  Unit,
+import {
+  DEFAULT_MAX_WALK_MINUTES,
+  type Building,
+  type FilterState,
+  type Unit,
 } from "@/types/database";
 
 export default function HomePage() {
@@ -34,7 +35,7 @@ export default function HomePage() {
     cities: [],
     buildingSlugs: [],
     line: "ALL",
-    maxWalkMinutes: 15,
+    maxWalkMinutes: DEFAULT_MAX_WALK_MINUTES,
     aprilWindowOnly: false,
     mutualShortlistOnly: false,
     selectedBuildingSlug: null,

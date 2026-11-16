@@ -11,11 +11,12 @@ import {
 } from "lucide-react";
 import { SortControls } from "@/components/SortControls";
 import { getMunicipalityTheme } from "@/lib/colors";
-import type {
-  Building,
-  FilterState,
-  MetroNorthLine,
-  WestchesterCity,
+import {
+  DEFAULT_MAX_WALK_MINUTES,
+  type Building,
+  type FilterState,
+  type MetroNorthLine,
+  type WestchesterCity,
 } from "@/types/database";
 
 const ALL_CITIES: WestchesterCity[] = [
@@ -80,7 +81,7 @@ export function FilterBar({
       cities: [],
       buildingSlugs: [],
       line: "ALL",
-      maxWalkMinutes: 15,
+      maxWalkMinutes: DEFAULT_MAX_WALK_MINUTES,
       aprilWindowOnly: false,
       mutualShortlistOnly: false,
       selectedBuildingSlug: null,
@@ -199,7 +200,7 @@ export function FilterBar({
             <input
               type="range"
               min={1}
-              max={15}
+              max={DEFAULT_MAX_WALK_MINUTES}
               step={1}
               value={filters.maxWalkMinutes}
               onChange={(e) =>

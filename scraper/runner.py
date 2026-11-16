@@ -46,6 +46,11 @@ from scraper.notifier import (
     UnitDiffEvent,
     WebhookNotifier,
 )
+from scraper.places import (
+    GooglePlaceReview,
+    GooglePlacesClient,
+    enrich_building_google_reviews,
+)
 
 logger = logging.getLogger("scraper.runner")
 
@@ -212,13 +217,30 @@ async def run_all_scrapers(
     db: Any = None
     if not dry_run:
         db = get_firestore_client()
+    else:
+        try:
+            db = get_firestore_client()
+        except Exception:
+            db = None
 
+    places_client = GooglePlacesClient()
     all_scraped_units: List[tuple[BuildingTarget, ScrapedUnitPayload]] = []
     all_diff_events: List[UnitDiffEvent] = []
     building_status_records: List[Dict[str, Any]] = []
     building_errors: Dict[str, str] = {}
 
     for building in targets:
+        google_review: Optional[GooglePlaceReview] = None
+        try:
+            google_review = await enrich_building_google_reviews(
+                building=building,
+                db=db,
+                client=places_client,
+                dry_run=dry_run,
+            )
+        except Exception as exc:
+            logger.warning("Places enrichment failed for %s: %s", building.name, exc)
+
         try:
             engine = get_engine_for_building(building, criteria=SEARCH_CRITERIA)
             scraped_units = await engine.scrape()
@@ -260,6 +282,7 @@ async def run_all_scrapers(
                     "min_rent": min_rent,
                     "max_rent": max_rent,
                     "notes": notes,
+                    "google_review": google_review,
                 }
             )
 
@@ -280,6 +303,7 @@ async def run_all_scrapers(
                     "min_rent": None,
                     "max_rent": None,
                     "notes": str(exc)[:40],
+                    "google_review": google_review,
                 }
             )
 
@@ -363,9 +387,9 @@ def _print_run_summary(
 
     # 1. High-level Building Status Table
     print(
-        f"{'Building Name':<25} | {'Status':<8} | {'2BR Units':<9} | {'2BR Price Range':<22} | {'Notes / Flags'}"
+        f"{'Building Name':<25} | {'Status':<8} | {'Google Rating':<16} | {'2BR Units':<9} | {'2BR Price Range':<22} | {'Notes / Flags'}"
     )
-    print("-" * 105)
+    print("-" * 124)
     for rec in building_status_records:
         b = rec["building"]
         st = rec["status"]
@@ -380,11 +404,18 @@ def _print_run_summary(
         else:
             price_range = "N/A"
 
+        rev = rec.get("google_review")
+        if rev and rev.rating is not None:
+            count_str = f"({rev.review_count})" if rev.review_count is not None else ""
+            google_str = f"⭐ {rev.rating:.1f} {count_str}".strip()
+        else:
+            google_str = "N/A"
+
         notes = rec["notes"]
         print(
-            f"{b.name[:25]:<25} | {st:<8} | {cnt:<9} | {price_range:<22} | {notes}"
+            f"{b.name[:25]:<25} | {st:<8} | {google_str:<16} | {cnt:<9} | {price_range:<22} | {notes}"
         )
-    print("-" * 105)
+    print("-" * 124)
 
     # 2. Detailed 2BR Unit Extraction Table
     if all_scraped_units:

@@ -141,6 +141,12 @@ export interface Building {
   amenity_fee_annual: number | null;
   website_url: string;
   scraper_engine: ScraperEngine;
+  // Google Reviews & Places API integration
+  google_rating?: number | null;
+  google_review_count?: number | null;
+  google_maps_url?: string | null;
+  google_place_id?: string | null;
+  google_reviews_updated_at?: string | null;
 }
 
 export interface Unit {

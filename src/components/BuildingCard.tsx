@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Filter,
   MapPin,
+  Star,
   Timer,
   TrainFront,
 } from "lucide-react";
@@ -68,6 +69,41 @@ export function BuildingCard({
                 <Cpu className="h-3 w-3" />
                 {building.scraper_engine}
               </span>
+
+              {typeof building.google_rating === "number" &&
+                !isNaN(building.google_rating) &&
+                building.google_rating > 0 && (
+                  building.google_maps_url ? (
+                    <a
+                      href={building.google_maps_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Open Google Maps reviews for ${building.name} (${building.google_rating.toFixed(1)} stars, ${building.google_review_count ?? 0} reviews)`}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 transition hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-amber-200"
+                    >
+                      <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+                      <span>{building.google_rating.toFixed(1)}</span>
+                      {building.google_review_count != null && building.google_review_count > 0 && (
+                        <span className="text-amber-400/70">
+                          ({building.google_review_count.toLocaleString()})
+                        </span>
+                      )}
+                    </a>
+                  ) : (
+                    <span
+                      title={`Google Maps reviews: ${building.google_rating.toFixed(1)} stars`}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300"
+                    >
+                      <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+                      <span>{building.google_rating.toFixed(1)}</span>
+                      {building.google_review_count != null && building.google_review_count > 0 && (
+                        <span className="text-amber-400/70">
+                          ({building.google_review_count.toLocaleString()})
+                        </span>
+                      )}
+                    </span>
+                  )
+                )}
             </div>
             <h3 className="mt-2 text-lg font-semibold text-white">
               {building.name}

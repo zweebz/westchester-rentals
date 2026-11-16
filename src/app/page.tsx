@@ -99,13 +99,14 @@ export default function HomePage() {
     };
   }, []);
 
-  const buildingMap = useMemo(() => {
+  const buildingsBySlug = useMemo(() => {
     const map = new Map<string, Building>();
     for (const b of buildings) {
       map.set(b.slug, b);
     }
     return map;
   }, [buildings]);
+  const buildingMap = buildingsBySlug;
 
   const filteredBuildings = useMemo(() => {
     return buildings.filter((b) => {
@@ -323,7 +324,7 @@ export default function HomePage() {
               <UnitCard
                 key={unit.id}
                 unit={unit}
-                building={buildingMap.get(unit.building_slug)}
+                building={buildingsBySlug.get(unit.building_slug)}
               />
             ))}
           </div>

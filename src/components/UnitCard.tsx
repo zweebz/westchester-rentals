@@ -23,6 +23,9 @@ import type { Building, Unit } from "@/types/database";
 interface UnitCardProps {
   unit: Unit;
   building?: Building;
+  googleRating?: number | null;
+  googleReviewCount?: number | null;
+  googleMapsUrl?: string | null;
 }
 
 export function isWithinAprilTargetWindow(dateStr: string | null): boolean {
@@ -30,7 +33,19 @@ export function isWithinAprilTargetWindow(dateStr: string | null): boolean {
   return dateStr >= "2027-04-15" && dateStr <= "2027-04-30";
 }
 
-export function UnitCard({ unit, building }: UnitCardProps) {
+export function UnitCard({
+  unit,
+  building,
+  googleRating: googleRatingProp,
+  googleReviewCount: googleReviewCountProp,
+  googleMapsUrl: googleMapsUrlProp,
+}: UnitCardProps) {
+  const rating = googleRatingProp ?? building?.google_rating ?? null;
+  const reviewCount = googleReviewCountProp ?? building?.google_review_count ?? null;
+  const mapsUrl = googleMapsUrlProp ?? building?.google_maps_url ?? null;
+  const hasGoogleReviews =
+    typeof rating === "number" && !isNaN(rating) && rating > 0;
+
   const inTargetWindow = isWithinAprilTargetWindow(unit.available_date);
   const pricePerSqFt = getUnitPricePerSqFt(unit);
   const estTotalWithFees = getUnitEstTotalWithFees(unit, building);
@@ -94,14 +109,50 @@ export function UnitCard({ unit, building }: UnitCardProps) {
           <h3 className="text-lg font-bold text-white tracking-tight group-hover:text-emerald-400 transition-colors truncate">
             {building?.name || unit.building_slug}
           </h3>
-          <div className="flex items-center gap-2 mt-0.5">
-            <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/60">
-              Unit {unit.unit_number}
-            </span>
-            {unit.floorplan_name && (
-              <span className="text-xs text-zinc-400 truncate">
-                ({unit.floorplan_name})
+          <div className="flex items-center justify-between gap-1.5 mt-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/60 shrink-0">
+                Unit {unit.unit_number}
               </span>
+              {unit.floorplan_name && (
+                <span className="text-xs text-zinc-400 truncate">
+                  ({unit.floorplan_name})
+                </span>
+              )}
+            </div>
+
+            {hasGoogleReviews && (
+              mapsUrl ? (
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title={`Open Google Maps reviews for ${building?.name ?? "building"} (${rating.toFixed(1)} stars, ${reviewCount ?? 0} reviews)`}
+                  className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300 transition hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-amber-200 shrink-0"
+                >
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+                  <span>{rating.toFixed(1)}</span>
+                  {reviewCount != null && reviewCount > 0 && (
+                    <span className="font-normal text-amber-400/70">
+                      ({reviewCount.toLocaleString()})
+                    </span>
+                  )}
+                </a>
+              ) : (
+                <span
+                  title={`Google Maps reviews: ${rating.toFixed(1)} stars`}
+                  className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300 shrink-0"
+                >
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+                  <span>{rating.toFixed(1)}</span>
+                  {reviewCount != null && reviewCount > 0 && (
+                    <span className="font-normal text-amber-400/70">
+                      ({reviewCount.toLocaleString()})
+                    </span>
+                  )}
+                </span>
+              )
             )}
           </div>
         </div>

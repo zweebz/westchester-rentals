@@ -1,12 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { collection, doc, getDocs, setDoc } from "firebase/firestore";
 import {
   Building2,
   Calendar,
   Cat,
+  Columns2,
   Layers,
+  LayoutGrid,
+  Map as MapIcon,
   X,
 } from "lucide-react";
 import { BuildingGrid } from "@/components/BuildingGrid";
@@ -25,11 +29,27 @@ import {
   type Building,
   type FilterState,
   type Unit,
+  type ViewMode,
 } from "@/types/database";
+
+const BuildingsMapView = dynamic(
+  () =>
+    import("@/components/BuildingsMapView").then((mod) => mod.BuildingsMapView),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[520px] w-full items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/60 text-sm text-slate-400">
+        Loading interactive map...
+      </div>
+    ),
+  }
+);
 
 export default function HomePage() {
   const [buildings, setBuildings] = useState<Building[]>(SEED_BUILDINGS);
   const [units, setUnits] = useState<Unit[]>(SEED_UNITS);
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const mapsApiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 
   const [filters, setFilters] = useState<FilterState>({
     cities: [],
@@ -292,98 +312,343 @@ export default function HomePage() {
         filteredUnitsCount={filteredUnits.length}
       />
 
-      {/* Section 1: 2BR Listings Grid */}
-      <section className="mb-12">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-xl font-semibold text-white">
-              <Layers className="h-5 w-5 text-sky-400" />
-              2BR Available Listings ({sortedUnits.length})
-            </h2>
-            <p className="text-xs text-slate-400">
-              Live unit inventory across Westchester luxury communities with automated price/sq ft and fee estimations.
-            </p>
-          </div>
+      {/* View Switcher UI */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1 backdrop-blur shadow-sm">
+          <button
+            type="button"
+            onClick={() => setViewMode("list")}
+            aria-label="List View"
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+              viewMode === "list"
+                ? "bg-sky-500 text-white shadow-md shadow-sky-500/20"
+                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
+            }`}
+          >
+            <LayoutGrid className="h-4 w-4" />
+            List View
+          </button>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {filters.selectedBuildingSlug && (
-              <button
-                type="button"
-                onClick={() =>
-                  setFilters({ ...filters, selectedBuildingSlug: null })
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
-              >
-                Filtering by:{" "}
-                <strong>
-                  {buildingMap.get(filters.selectedBuildingSlug)?.name ??
-                    filters.selectedBuildingSlug}
-                </strong>
-                <X className="h-3.5 w-3.5" />
-              </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("map")}
+            aria-label="Map View"
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+              viewMode === "map"
+                ? "bg-sky-500 text-white shadow-md shadow-sky-500/20"
+                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
+            }`}
+          >
+            <MapIcon className="h-4 w-4" />
+            Map View
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode("split")}
+            aria-label="Split View"
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+              viewMode === "split"
+                ? "bg-sky-500 text-white shadow-md shadow-sky-500/20"
+                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
+            }`}
+          >
+            <Columns2 className="h-4 w-4" />
+            Split View
+          </button>
+        </div>
+
+        <div className="text-xs text-slate-400">
+          Showing{" "}
+          <span className="font-semibold text-slate-200">
+            {filteredUnits.length}
+          </span>{" "}
+          units across{" "}
+          <span className="font-semibold text-slate-200">
+            {filteredBuildings.length}
+          </span>{" "}
+          properties
+        </div>
+      </div>
+
+      {/* Mode 1: List View */}
+      {viewMode === "list" && (
+        <>
+          {/* Section 1: 2BR Listings Grid */}
+          <section className="mb-12">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-xl font-semibold text-white">
+                  <Layers className="h-5 w-5 text-sky-400" />
+                  2BR Available Listings ({sortedUnits.length})
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Live unit inventory across Westchester luxury communities with automated price/sq ft and fee estimations.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {filters.selectedBuildingSlug && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilters((prev) => ({
+                        ...prev,
+                        selectedBuildingSlug: null,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
+                  >
+                    Filtering by:{" "}
+                    <strong>
+                      {buildingMap.get(filters.selectedBuildingSlug)?.name ??
+                        filters.selectedBuildingSlug}
+                    </strong>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                <SortControls
+                  selectId="inspector-sort-select"
+                  label="Sort:"
+                  sortBy={filters.sortBy}
+                  sortDirection={filters.sortDirection}
+                  onSortChange={(sortBy, sortDirection) =>
+                    setFilters((prev) => ({ ...prev, sortBy, sortDirection }))
+                  }
+                  compact
+                />
+              </div>
+            </div>
+
+            {sortedUnits.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
+                <p className="text-sm font-medium text-slate-300">
+                  No 2-bedroom units match your current filter selection.
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Try toggling off the April 15–30 window filter or selecting
+                  &ldquo;Reset Filters&rdquo; above.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+                {sortedUnits.map((unit) => (
+                  <UnitCard
+                    key={unit.id}
+                    unit={unit}
+                    building={buildingsBySlug.get(unit.building_slug)}
+                    onToggleFavorite={handleToggleFavorite}
+                  />
+                ))}
+              </div>
             )}
+          </section>
 
-            <SortControls
-              selectId="inspector-sort-select"
-              label="Sort:"
-              sortBy={filters.sortBy}
-              sortDirection={filters.sortDirection}
-              onSortChange={(sortBy, sortDirection) =>
-                setFilters({ ...filters, sortBy, sortDirection })
+          {/* Section 2: Target Luxury Properties Grid */}
+          <section>
+            <div className="mb-5 flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-semibold text-white">
+                  Target Luxury Properties ({filteredBuildings.length})
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Click a building&apos;s unit count button to filter the Unit
+                  Inspector above to that property.
+                </p>
+              </div>
+            </div>
+
+            <BuildingGrid
+              buildings={filteredBuildings}
+              units={unitsMatchingToggles}
+              selectedBuildingSlug={filters.selectedBuildingSlug}
+              onSelectBuilding={(slug) =>
+                setFilters((prev) => ({ ...prev, selectedBuildingSlug: slug }))
               }
-              compact
+              onToggleFavorite={handleToggleFavorite}
+              mapsApiKey={mapsApiKey}
+            />
+          </section>
+        </>
+      )}
+
+      {/* Mode 2: Map View */}
+      {viewMode === "map" && (
+        <div className="space-y-8">
+          <section>
+            <BuildingsMapView
+              buildings={filteredBuildings}
+              units={unitsMatchingToggles}
+              selectedBuildingSlug={filters.selectedBuildingSlug}
+              onSelectBuilding={(slug: string | null) =>
+                setFilters((prev) => ({ ...prev, selectedBuildingSlug: slug }))
+              }
+              onToggleFavorite={handleToggleFavorite}
+              mapsApiKey={mapsApiKey}
+              className="h-[560px] w-full"
+            />
+          </section>
+
+          <section>
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-xl font-semibold text-white">
+                  <Layers className="h-5 w-5 text-sky-400" />
+                  {filters.selectedBuildingSlug
+                    ? `${buildingMap.get(filters.selectedBuildingSlug)?.name ?? "Building"} Units (${sortedUnits.length})`
+                    : `2BR Available Listings (${sortedUnits.length})`}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {filters.selectedBuildingSlug
+                    ? `Showing available 2-bedroom floorplans for ${buildingMap.get(filters.selectedBuildingSlug)?.name}. Click another marker or clear selection to view all.`
+                    : "Select any building marker on the map to filter units to that property."}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {filters.selectedBuildingSlug && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilters((prev) => ({
+                        ...prev,
+                        selectedBuildingSlug: null,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
+                  >
+                    Filtering by:{" "}
+                    <strong>
+                      {buildingMap.get(filters.selectedBuildingSlug)?.name ??
+                        filters.selectedBuildingSlug}
+                    </strong>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                <SortControls
+                  selectId="map-sort-select"
+                  label="Sort:"
+                  sortBy={filters.sortBy}
+                  sortDirection={filters.sortDirection}
+                  onSortChange={(sortBy, sortDirection) =>
+                    setFilters((prev) => ({ ...prev, sortBy, sortDirection }))
+                  }
+                  compact
+                />
+              </div>
+            </div>
+
+            {sortedUnits.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
+                <p className="text-sm font-medium text-slate-300">
+                  {filters.selectedBuildingSlug
+                    ? `No active 2-bedroom units found for ${buildingMap.get(filters.selectedBuildingSlug)?.name ?? "selected building"}.`
+                    : "No 2-bedroom units match your current filter selection."}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Try toggling off the April 15–30 window filter or selecting
+                  &ldquo;Reset Filters&rdquo; above.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+                {sortedUnits.map((unit) => (
+                  <UnitCard
+                    key={unit.id}
+                    unit={unit}
+                    building={buildingsBySlug.get(unit.building_slug)}
+                    onToggleFavorite={handleToggleFavorite}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Mode 3: Split View */}
+      {viewMode === "split" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-7 sticky top-4">
+            <BuildingsMapView
+              buildings={filteredBuildings}
+              units={unitsMatchingToggles}
+              selectedBuildingSlug={filters.selectedBuildingSlug}
+              onSelectBuilding={(slug: string | null) =>
+                setFilters((prev) => ({ ...prev, selectedBuildingSlug: slug }))
+              }
+              onToggleFavorite={handleToggleFavorite}
+              mapsApiKey={mapsApiKey}
+              className="h-[680px] w-full rounded-2xl shadow-xl"
             />
           </div>
+
+          <div className="lg:col-span-5 flex flex-col space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-sky-400" />
+                <span className="text-sm font-semibold text-white">
+                  {filters.selectedBuildingSlug
+                    ? `${buildingMap.get(filters.selectedBuildingSlug)?.name ?? "Building"} (${sortedUnits.length})`
+                    : `Units (${sortedUnits.length})`}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {filters.selectedBuildingSlug && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilters((prev) => ({
+                        ...prev,
+                        selectedBuildingSlug: null,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-xs text-sky-200 transition hover:bg-sky-500/25"
+                  >
+                    Clear
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+
+                <SortControls
+                  selectId="split-sort-select"
+                  label="Sort:"
+                  sortBy={filters.sortBy}
+                  sortDirection={filters.sortDirection}
+                  onSortChange={(sortBy, sortDirection) =>
+                    setFilters((prev) => ({ ...prev, sortBy, sortDirection }))
+                  }
+                  compact
+                />
+              </div>
+            </div>
+
+            <div className="max-h-[640px] overflow-y-auto pr-1 space-y-3">
+              {sortedUnits.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-8 text-center">
+                  <p className="text-sm font-medium text-slate-300">
+                    {filters.selectedBuildingSlug
+                      ? `No active units for ${buildingMap.get(filters.selectedBuildingSlug)?.name ?? "selected building"}.`
+                      : "No units match your filter selection."}
+                  </p>
+                </div>
+              ) : (
+                sortedUnits.map((unit) => (
+                  <UnitCard
+                    key={unit.id}
+                    unit={unit}
+                    building={buildingsBySlug.get(unit.building_slug)}
+                    onToggleFavorite={handleToggleFavorite}
+                  />
+                ))
+              )}
+            </div>
+          </div>
         </div>
-
-        {sortedUnits.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
-            <p className="text-sm font-medium text-slate-300">
-              No 2-bedroom units match your current filter selection.
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              Try toggling off the April 15–30 window filter or selecting
-              &ldquo;Reset Filters&rdquo; above.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
-            {sortedUnits.map((unit) => (
-              <UnitCard
-                key={unit.id}
-                unit={unit}
-                building={buildingsBySlug.get(unit.building_slug)}
-                onToggleFavorite={handleToggleFavorite}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Section 2: Target Luxury Properties Grid */}
-      <section>
-        <div className="mb-5 flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-semibold text-white">
-              Target Luxury Properties ({filteredBuildings.length})
-            </h2>
-            <p className="text-xs text-slate-400">
-              Click a building&apos;s unit count button to filter the Unit
-              Inspector above to that property.
-            </p>
-          </div>
-        </div>
-
-        <BuildingGrid
-          buildings={filteredBuildings}
-          units={unitsMatchingToggles}
-          selectedBuildingSlug={filters.selectedBuildingSlug}
-          onSelectBuilding={(slug) =>
-            setFilters({ ...filters, selectedBuildingSlug: slug })
-          }
-          onToggleFavorite={handleToggleFavorite}
-        />
-      </section>
+      )}
     </main>
   );
 }

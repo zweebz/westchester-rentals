@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
+  Camera,
   Cat,
   Clock,
   Cpu,
@@ -35,6 +37,7 @@ interface BuildingCardProps {
   isSelected: boolean;
   onSelectBuilding: (slug: string | null) => void;
   onToggleFavorite?: (slug: string) => void;
+  mapsApiKey?: string;
 }
 
 export function BuildingCard({
@@ -43,8 +46,33 @@ export function BuildingCard({
   isSelected,
   onSelectBuilding,
   onToggleFavorite,
+  mapsApiKey,
 }: BuildingCardProps) {
+  const [hasImageError, setHasImageError] = useState(false);
   const theme = getMunicipalityTheme(building.city);
+
+  const apiKey =
+    mapsApiKey ??
+    process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ??
+    process.env.GOOGLE_PLACES_API_KEY;
+
+  useEffect(() => {
+    setHasImageError(false);
+  }, [building.slug, building.latitude, building.longitude]);
+
+  const canShowStreetView = Boolean(
+    apiKey &&
+      typeof building.latitude === "number" &&
+      typeof building.longitude === "number" &&
+      !isNaN(building.latitude) &&
+      !isNaN(building.longitude) &&
+      building.has_street_view !== false &&
+      !hasImageError
+  );
+
+  const streetViewUrl = canShowStreetView
+    ? `https://maps.googleapis.com/maps/api/streetview?size=640x320&location=${building.latitude},${building.longitude}&fov=80&pitch=5&return_error_code=true&key=${apiKey}`
+    : null;
 
   return (
     <article
@@ -55,6 +83,24 @@ export function BuildingCard({
       }`}
     >
       <div>
+        {streetViewUrl && (
+          <div className="relative -mx-5 -mt-5 mb-4 h-36 w-[calc(100%+2.5rem)] overflow-hidden rounded-t-xl bg-slate-950">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={streetViewUrl}
+              alt={`Street View exterior of ${building.name}`}
+              className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+              loading="lazy"
+              onError={() => setHasImageError(true)}
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-900 via-transparent to-black/30" />
+            <div className="absolute bottom-2 left-3 flex items-center gap-1 rounded bg-slate-900/80 px-2 py-0.5 text-[10px] font-medium text-slate-300 backdrop-blur-xs">
+              <Camera className="h-3 w-3 text-sky-400" />
+              <span>Exterior</span>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">

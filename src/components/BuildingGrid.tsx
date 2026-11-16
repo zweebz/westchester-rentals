@@ -10,6 +10,7 @@ interface BuildingGridProps {
   selectedBuildingSlug: string | null;
   onSelectBuilding: (slug: string | null) => void;
   onToggleFavorite?: (slug: string) => void;
+  mapsApiKey?: string;
 }
 
 export function BuildingGrid({
@@ -18,6 +19,7 @@ export function BuildingGrid({
   selectedBuildingSlug,
   onSelectBuilding,
   onToggleFavorite,
+  mapsApiKey,
 }: BuildingGridProps) {
   if (buildings.length === 0) {
     return (
@@ -48,6 +50,7 @@ export function BuildingGrid({
             isSelected={selectedBuildingSlug === building.slug}
             onSelectBuilding={onSelectBuilding}
             onToggleFavorite={onToggleFavorite}
+            mapsApiKey={mapsApiKey}
           />
         );
       })}

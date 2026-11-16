@@ -56,6 +56,11 @@ from scraper.routes import (
     GoogleRoutesClient,
     enrich_building_routes,
 )
+from scraper.geo import (
+    BuildingGeo,
+    GoogleGeoClient,
+    enrich_building_geo,
+)
 
 logger = logging.getLogger("scraper.runner")
 
@@ -194,6 +199,7 @@ async def run_all_scrapers(
     building_filter: Optional[str] = None,
     new_rochelle_only: bool = False,
     force_routes: bool = False,
+    force_geo: bool = False,
 ) -> Dict[str, Any]:
     """
     Orchestrate scraping, diff-detection, Firestore persistence, and notifications
@@ -231,6 +237,7 @@ async def run_all_scrapers(
 
     places_client = GooglePlacesClient()
     routes_client = GoogleRoutesClient()
+    geo_client = GoogleGeoClient()
     all_scraped_units: List[tuple[BuildingTarget, ScrapedUnitPayload]] = []
     all_diff_events: List[UnitDiffEvent] = []
     building_status_records: List[Dict[str, Any]] = []
@@ -259,6 +266,18 @@ async def run_all_scrapers(
             )
         except Exception as exc:
             logger.warning("Routes enrichment failed for %s: %s", building.name, exc)
+
+        geo_info: Optional[BuildingGeo] = None
+        try:
+            geo_info = await enrich_building_geo(
+                building=building,
+                db=db,
+                client=geo_client,
+                dry_run=dry_run,
+                force=force_geo,
+            )
+        except Exception as exc:
+            logger.warning("Geo enrichment failed for %s: %s", building.name, exc)
 
         try:
             engine = get_engine_for_building(building, criteria=SEARCH_CRITERIA)
@@ -303,6 +322,7 @@ async def run_all_scrapers(
                     "notes": notes,
                     "google_review": google_review,
                     "commute": commute_info,
+                    "geo": geo_info,
                 }
             )
 
@@ -325,6 +345,7 @@ async def run_all_scrapers(
                     "notes": str(exc)[:40],
                     "google_review": google_review,
                     "commute": commute_info,
+                    "geo": geo_info,
                 }
             )
 
@@ -408,9 +429,10 @@ def _print_run_summary(
 
     # 1. High-level Building Status Table
     print(
-        f"{'Building Name':<22} | {'Status':<8} | {'Google Rating':<14} | {'Commute (230P / Saks / Walk)':<30} | {'2BR Units':<9} | {'2BR Price Range':<20} | {'Notes / Flags'}"
+        f"{'Building Name':<22} | {'Status':<8} | {'Google Rating':<14} | {'Commute (230P / Saks / Walk)':<30} | "
+        f"{'Geo / Street View':<22} | {'2BR Units':<9} | {'2BR Price Range':<20} | {'Notes / Flags'}"
     )
-    print("-" * 142)
+    print("-" * 167)
     for rec in building_status_records:
         b = rec["building"]
         st = rec["status"]
@@ -453,11 +475,18 @@ def _print_run_summary(
         else:
             commute_str = "N/A"
 
+        geo = rec.get("geo")
+        if geo and geo.latitude is not None and geo.longitude is not None:
+            sv_mark = "✓" if geo.has_street_view else "✗"
+            geo_str = f"{geo.latitude:.4f},{geo.longitude:.4f} (SV:{sv_mark})"
+        else:
+            geo_str = "N/A"
+
         notes = rec["notes"]
         print(
-            f"{b.name[:22]:<22} | {st:<8} | {google_str:<14} | {commute_str:<30} | {cnt:<9} | {price_range:<20} | {notes}"
+            f"{b.name[:22]:<22} | {st:<8} | {google_str:<14} | {commute_str:<30} | {geo_str:<22} | {cnt:<9} | {price_range:<20} | {notes}"
         )
-    print("-" * 142)
+    print("-" * 167)
 
     # 2. Detailed 2BR Unit Extraction Table
     if all_scraped_units:
@@ -519,6 +548,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Force recomputation of Google Routes transit and walk times, bypassing 30-day cache.",
     )
+    parser.add_argument(
+        "--force-geo",
+        action="store_true",
+        help="Force re-lookup of Google coordinates and Street View metadata, bypassing Firestore cache.",
+    )
     return parser.parse_args(argv)
 
 
@@ -536,6 +570,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             building_filter=args.building,
             new_rochelle_only=args.new_rochelle,
             force_routes=args.force_routes,
+            force_geo=args.force_geo,
         )
     )
     if summary["total_2br_units"] == 0:

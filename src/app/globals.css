@@ -12,3 +12,31 @@ body {
     "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
+/* Google Maps InfoWindow Dark Mode Overrides */
+.gm-style-iw {
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+  border: 1px solid #334155 !important;
+  border-radius: 0.75rem !important;
+  padding: 0.75rem !important;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5) !important;
+}
+
+.gm-style-iw-d {
+  overflow: auto !important;
+  max-height: none !important;
+}
+
+.gm-style-iw-tc::after {
+  background: #0f172a !important;
+  border-right: 1px solid #334155;
+  border-bottom: 1px solid #334155;
+}
+
+.gm-ui-hover-effect {
+  filter: invert(1) brightness(2) !important;
+  top: 4px !important;
+  right: 4px !important;
+}
+
+

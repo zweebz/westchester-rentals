@@ -154,6 +154,10 @@ export interface Building {
   station_walk_minutes?: number | null;
   station_walk_meters?: number | null;
   commute_updated_at?: string | null;
+  // Google Geocoding & Street View integration
+  latitude?: number | null;
+  longitude?: number | null;
+  has_street_view?: boolean;
 }
 
 export interface Unit {
@@ -198,6 +202,8 @@ export type UnitSortOption =
   | "delta";
 
 export const DEFAULT_MAX_WALK_MINUTES = 25;
+
+export type ViewMode = "list" | "map" | "split";
 
 export interface FilterState {
   cities: WestchesterCity[];

@@ -36,6 +36,7 @@ from scraper.engines import (
     clear_sightmap_cache,
     get_engine_for_building,
     get_firestore_client,
+    is_valid_rent,
     sanitize_unit_number,
 )
 try:
@@ -252,13 +253,15 @@ def ingest_building_units_to_firestore(
 ) -> List[UnitDiffEvent]:
     """
     Synchronize scraped 2BR units for a single building with Firestore (`units` collection):
-    1. Fetches `units/{building_slug}_{sanitized_unit}` for each scraped unit.
-    2. Detects `IS_NEW`, `PRICE_DROP`, and `TARGET_WINDOW_MATCH` events.
-    3. Upserts the unit with `merge=True`, updating pricing, availability, `is_active=True`,
+    1. Rejects any unpriced/placeholder unit (`rent_monthly` missing or < $1,000) before diffing or upserting.
+    2. Fetches `units/{building_slug}_{sanitized_unit}` for each valid priced unit.
+    3. Detects `IS_NEW`, `PRICE_DROP`, and `TARGET_WINDOW_MATCH` events.
+    4. Upserts the unit with `merge=True`, updating pricing, availability, `is_active=True`,
        `last_scraped_at=now()`, and `last_seen_at=now()`, while strictly omitting `evaluations`
        and `dualEvaluation` so Zach and Ima's saved reviews are never overwritten.
-    4. Safety Guard: Only marks previously active units `is_active=False` if the scraper
-       successfully parsed at least 1 unit (`len(scraped_units) >= 1`) in the current run.
+    5. Outage Safety Guard: Marks previously active units `is_active=False` when either
+       `len(valid_units) >= 1` OR the portal loaded cleanly without a bot-block/error and
+       returned valid floorplan/unit markup (e.g., all floorplans are 'Call for Price').
     """
     building = engine.building
     units_col = db.collection("units")
@@ -266,7 +269,19 @@ def ingest_building_units_to_firestore(
     active_doc_ids: Set[str] = set()
     now_iso = datetime.now(timezone.utc).isoformat()
 
+    valid_units: List[ScrapedUnitPayload] = []
     for unit in scraped_units:
+        if not is_valid_rent(unit.rent_monthly):
+            logger.info(
+                "Skipping unpriced/placeholder unit before Firestore upsert for %s: unit=%s rent=%r",
+                building.name,
+                unit.unit_number,
+                unit.rent_monthly,
+            )
+            continue
+        valid_units.append(unit)
+
+    for unit in valid_units:
         sanitized_unit = sanitize_unit_number(unit.unit_number)
         doc_id = f"{building.slug}_{sanitized_unit}"
         active_doc_ids.add(doc_id)
@@ -300,10 +315,16 @@ def ingest_building_units_to_firestore(
 
         doc_ref.set(payload, merge=True)
 
-    # Safety Guard: Only deactivate missing units if the scraper parsed >= 1 unit
-    # for this building in the current run, preventing transient portal outages from
-    # wiping active listings.
-    if len(scraped_units) >= 1:
+    # Outage Safety Guard:
+    # Deactivate missing/stale units when we scraped >= 1 priced unit OR when the portal
+    # loaded cleanly without an error/bot-block and returned valid floorplan/unit HTML
+    # (for example, when all listed floorplans are unpriced "Call for Price" templates).
+    allow_deactivation = len(valid_units) >= 1 or (
+        not engine.last_bot_blocked
+        and (engine.last_portal_verified or engine.last_skipped_unpriced_count > 0)
+    )
+
+    if allow_deactivation:
         if FieldFilter is not None:
             existing_query = units_col.where(
                 filter=FieldFilter("building_slug", "==", building.slug)
@@ -314,6 +335,8 @@ def ingest_building_units_to_firestore(
         for existing_doc in existing_query:
             if existing_doc.id not in active_doc_ids:
                 existing_dict = existing_doc.to_dict() or {}
+                if existing_dict.get("is_baseline") is True:
+                    continue
                 if existing_dict.get("is_active", False):
                     units_col.document(existing_doc.id).set(
                         {
@@ -325,19 +348,122 @@ def ingest_building_units_to_firestore(
                     deactivated_count += 1
 
         if deactivated_count > 0:
-            logger.info(
-                "Marked %d delisted unit(s) is_active=False for %s",
-                deactivated_count,
-                building.name,
-            )
+            if len(valid_units) == 0:
+                logger.info(
+                    "Marked %d stale unit(s) is_active=False for %s "
+                    "(portal verified with 0 priced 2BR units; %d unpriced placeholder(s) skipped)",
+                    deactivated_count,
+                    building.name,
+                    engine.last_skipped_unpriced_count,
+                )
+            else:
+                logger.info(
+                    "Marked %d delisted unit(s) is_active=False for %s",
+                    deactivated_count,
+                    building.name,
+                )
     else:
         logger.warning(
-            "Safety guard triggered for %s: 0 units parsed in current run; "
-            "preserving existing active units in Firestore.",
+            "Safety guard triggered for %s: 0 units parsed and portal not verified "
+            "(bot_blocked=%s); preserving existing active units in Firestore.",
             building.name,
+            engine.last_bot_blocked,
         )
 
     return diff_events
+
+
+def _has_user_evaluations(doc_data: Dict[str, Any]) -> bool:
+    """Return True if a Firestore unit document has any saved Zach/Ima reviews or scorecard data."""
+    evals = doc_data.get("evaluations")
+    if isinstance(evals, dict) and any(bool(v) for v in evals.values()):
+        return True
+    dual = doc_data.get("dualEvaluation")
+    if isinstance(dual, dict):
+        if dual.get("status") not in (None, "not_started"):
+            return True
+        if dual.get("vetoTriggered"):
+            return True
+    return False
+
+
+def cleanup_unpriced_units(
+    db: Any,
+    dry_run: bool = False,
+) -> Dict[str, int]:
+    """
+    Scan active Firestore `units` documents and eliminate unpriced / 'Call for Price'
+    placeholder records (non-baseline units with `rent_monthly` missing or < $1,000).
+
+    - Deletes unpriced placeholder docs that have no saved `evaluations` / `dualEvaluation`.
+    - Marks unpriced docs `is_active = False` when user reviews are attached so review
+      history is preserved.
+    """
+    units_col = db.collection("units")
+    if FieldFilter is not None:
+        active_docs = units_col.where(
+            filter=FieldFilter("is_active", "==", True)
+        ).stream()
+    else:
+        active_docs = units_col.where("is_active", "==", True).stream()
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    scanned = 0
+    deleted = 0
+    deactivated = 0
+    skipped_baseline = 0
+
+    for doc_snap in active_docs:
+        scanned += 1
+        data = doc_snap.to_dict() or {}
+        if data.get("is_baseline") is True:
+            skipped_baseline += 1
+            continue
+
+        rent = data.get("rent_monthly")
+        if is_valid_rent(rent):
+            continue
+
+        has_evals = _has_user_evaluations(data)
+        action = "DEACTIVATE (has reviews)" if has_evals else "DELETE (no reviews)"
+        logger.info(
+            "[%s] Unpriced unit %s (building=%s, unit=%s, rent_monthly=%r) -> %s",
+            "DRY-RUN" if dry_run else "CLEANUP",
+            doc_snap.id,
+            data.get("building_slug"),
+            data.get("unit_number"),
+            rent,
+            action,
+        )
+
+        if has_evals:
+            if not dry_run:
+                units_col.document(doc_snap.id).set(
+                    {"is_active": False, "last_seen_at": now_iso},
+                    merge=True,
+                )
+            deactivated += 1
+        else:
+            if not dry_run:
+                units_col.document(doc_snap.id).delete()
+            deleted += 1
+
+    summary = {
+        "scanned": scanned,
+        "deleted": deleted,
+        "deactivated": deactivated,
+        "total_cleaned": deleted + deactivated,
+        "skipped_baseline": skipped_baseline,
+    }
+    logger.info(
+        "Unpriced cleanup complete (%s): scanned=%d, deleted=%d, deactivated=%d, skipped_baseline=%d",
+        "DRY-RUN" if dry_run else "LIVE",
+        scanned,
+        deleted,
+        deactivated,
+        skipped_baseline,
+    )
+    return summary
 
 
 async def run_all_scrapers(
@@ -451,9 +577,14 @@ async def run_all_scrapers(
             if len(scraped_units) > 0:
                 status_label = "OK"
                 notes = _get_building_tech_note(building)
-            elif building.slug == "modera-new-rochelle":
+                if engine.last_skipped_unpriced_count > 0:
+                    notes = f"{notes} ({engine.last_skipped_unpriced_count} unpriced skipped)"
+            elif engine.last_bot_blocked or building.slug == "modera-new-rochelle":
                 status_label = "BLOCKED"
                 notes = "Cloudflare Anti-Bot Challenge"
+            elif engine.last_skipped_unpriced_count > 0:
+                status_label = "0 Units"
+                notes = f"0 priced 2BR ({engine.last_skipped_unpriced_count} unpriced placeholder skipped)"
             else:
                 status_label = "0 Units"
                 notes = "No active 2BR inventory on portal"
@@ -699,6 +830,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Force re-lookup of Google coordinates and Street View metadata, bypassing Firestore cache.",
     )
+    parser.add_argument(
+        "--cleanup-unpriced",
+        action="store_true",
+        help=(
+            "Query active Firestore units and deactivate/delete non-baseline records "
+            "missing a valid monthly rent (e.g. 'Call for Price' placeholders)."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -710,6 +849,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     args = parse_args(argv)
+
+    if args.cleanup_unpriced:
+        db = get_firestore_client()
+        result = cleanup_unpriced_units(db, dry_run=args.dry_run)
+        mode = "DRY-RUN" if args.dry_run else "PRODUCTION"
+        print(
+            f"\nFirestore Unpriced Units Cleanup [{mode}]: "
+            f"scanned={result['scanned']} | deleted={result['deleted']} | "
+            f"deactivated={result['deactivated']} | skipped_baseline={result['skipped_baseline']}\n"
+        )
+        return 0
+
     summary = asyncio.run(
         run_all_scrapers(
             dry_run=args.dry_run,
@@ -720,6 +871,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
     )
     if summary["total_2br_units"] == 0:
+        if args.building is not None and summary["buildings_failed"] == 0:
+            logger.info(
+                "No priced 2BR units currently available for %s.", args.building
+            )
+            return 0
         logger.error("No 2BR units were parsed across target buildings.")
         return 1
     return 0

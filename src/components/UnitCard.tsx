@@ -357,9 +357,9 @@ export function UnitCard({
               Gross Rent
             </div>
             <div className="text-base font-bold text-white">
-              {unit.rent_monthly
+              {typeof unit.rent_monthly === "number" && unit.rent_monthly > 0
                 ? `$${unit.rent_monthly.toLocaleString()}/mo`
-                : "Call for Price"}
+                : "—"}
             </div>
           </div>
 

@@ -22,6 +22,8 @@ from scraper.engines import (
     ScrapedUnitPayload,
     fetch_sightmap_units,
     format_layout_label,
+    has_valid_portal_markup,
+    is_valid_rent,
     parse_available_date,
     parse_currency,
     sanitize_unit_number,
@@ -122,7 +124,16 @@ class BozzutoEngine(BaseScraperEngine):
                     continue
                 unit_num = sanitize_unit_number(title_el.get_text(" ", strip=True))
                 rent = parse_currency(text)
-                if not unit_num or unit_num == "UNKNOWN" or rent is None:
+                if not unit_num or unit_num == "UNKNOWN":
+                    continue
+                if not is_valid_rent(rent):
+                    self.last_skipped_unpriced_count += 1
+                    logger.info(
+                        "Skipping unpriced/placeholder Bozzuto card for %s: unit=%s rent=%r",
+                        self.building.name,
+                        unit_num,
+                        rent,
+                    )
                     continue
 
                 if unit_num in seen_units:
@@ -201,6 +212,7 @@ class BozzutoEngine(BaseScraperEngine):
                     final_url = page.url
 
                     if "just a moment..." in title.lower() or "challenge-platform" in content:
+                        self.last_bot_blocked = True
                         logger.warning(
                             "Cloudflare Turnstile anti-bot challenge detected for %s; automated headless access gated",
                             self.building.name,
@@ -208,6 +220,9 @@ class BozzutoEngine(BaseScraperEngine):
                         raise RuntimeError(
                             f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({self.building.website_url})"
                         )
+
+                    if has_valid_portal_markup(content):
+                        self.last_portal_verified = True
 
                     async with httpx.AsyncClient(
                         headers=DEFAULT_HEADERS, timeout=12.0
@@ -306,7 +321,14 @@ class AvalonEngine(BaseScraperEngine):
                                         or prices.get("netEffectivePrice")
                                         or 0
                                     )
-                                    if not rent:
+                                    if not is_valid_rent(rent):
+                                        self.last_skipped_unpriced_count += 1
+                                        logger.info(
+                                            "Skipping unpriced/placeholder Avalon Fusion unit for %s: unit=%s rent=%r",
+                                            self.building.name,
+                                            unit_num,
+                                            rent,
+                                        )
                                         continue
 
                                     net_rent = float(
@@ -362,7 +384,13 @@ class AvalonEngine(BaseScraperEngine):
                 if not re.search(r"\b2\s*(?:bed|br|bedroom)\b", text, re.I):
                     continue
                 rent = parse_currency(text)
-                if rent is None:
+                if not is_valid_rent(rent):
+                    self.last_skipped_unpriced_count += 1
+                    logger.info(
+                        "Skipping unpriced/placeholder Avalon DOM card for %s: rent=%r",
+                        self.building.name,
+                        rent,
+                    )
                     continue
                 apt_match = re.search(
                     r"(?:Apt\.?|Unit|#)\s*([A-Za-z0-9\-]+)", text, re.I
@@ -433,38 +461,47 @@ class AvalonEngine(BaseScraperEngine):
                             or pricing.get("askingRent")
                             or node.get("price")
                         )
-                        baths_raw = (
-                            node.get("bathrooms") or node.get("bathroomNumber") or 2.0
-                        )
-                        try:
-                            baths = float(baths_raw)
-                        except (ValueError, TypeError):
-                            baths = 2.0
-                        sqft_raw = node.get("sqft") or node.get("apartmentSize")
-                        try:
-                            sqft = int(float(sqft_raw)) if sqft_raw else None
-                        except (ValueError, TypeError):
-                            sqft = None
-                        avail = (
-                            node.get("available_date")
-                            or node.get("availableDate")
-                            or pricing.get("availableDate")
-                        )
-                        found.append(
-                            ScrapedUnitPayload(
-                                unit_number=sanitize_unit_number(apt_num),
-                                layout=format_layout_label(2, baths),
-                                bedrooms=2,
-                                bathrooms=baths,
-                                sqft=sqft,
-                                rent_monthly=rent,
-                                gross_rent=rent,
-                                net_effective_rent=rent,
-                                available_date=parse_available_date(avail),
-                                floorplan_name=node.get("floorPlanName"),
-                                direct_url=page_url,
+                        if not is_valid_rent(rent):
+                            self.last_skipped_unpriced_count += 1
+                            logger.info(
+                                "Skipping unpriced/placeholder Avalon JSON unit for %s: unit=%s rent=%r",
+                                self.building.name,
+                                sanitize_unit_number(apt_num),
+                                rent,
                             )
-                        )
+                        else:
+                            baths_raw = (
+                                node.get("bathrooms") or node.get("bathroomNumber") or 2.0
+                            )
+                            try:
+                                baths = float(baths_raw)
+                            except (ValueError, TypeError):
+                                baths = 2.0
+                            sqft_raw = node.get("sqft") or node.get("apartmentSize")
+                            try:
+                                sqft = int(float(sqft_raw)) if sqft_raw else None
+                            except (ValueError, TypeError):
+                                sqft = None
+                            avail = (
+                                node.get("available_date")
+                                or node.get("availableDate")
+                                or pricing.get("availableDate")
+                            )
+                            found.append(
+                                ScrapedUnitPayload(
+                                    unit_number=sanitize_unit_number(apt_num),
+                                    layout=format_layout_label(2, baths),
+                                    bedrooms=2,
+                                    bathrooms=baths,
+                                    sqft=sqft,
+                                    rent_monthly=rent,
+                                    gross_rent=rent,
+                                    net_effective_rent=rent,
+                                    available_date=parse_available_date(avail),
+                                    floorplan_name=node.get("floorPlanName"),
+                                    direct_url=page_url,
+                                )
+                            )
                 for val in node.values():
                     _walk(val)
             elif isinstance(node, list):

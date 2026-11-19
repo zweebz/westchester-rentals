@@ -23,6 +23,8 @@ from scraper.engines import (
     ScrapedUnitPayload,
     fetch_sightmap_units,
     format_layout_label,
+    has_valid_portal_markup,
+    is_valid_rent,
     parse_available_date,
     parse_currency,
     sanitize_unit_number,
@@ -192,6 +194,7 @@ class RealPageEngine(BaseScraperEngine):
                     final_url = page.url
 
                     if "just a moment..." in title.lower() or "challenge-platform" in content:
+                        self.last_bot_blocked = True
                         logger.warning(
                             "Cloudflare Turnstile anti-bot challenge detected for %s; automated headless access gated",
                             self.building.name,
@@ -199,6 +202,9 @@ class RealPageEngine(BaseScraperEngine):
                         raise RuntimeError(
                             f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({self.building.website_url})"
                         )
+
+                    if has_valid_portal_markup(content):
+                        self.last_portal_verified = True
 
                     async with httpx.AsyncClient(
                         headers=DEFAULT_HEADERS, timeout=12.0
@@ -238,6 +244,9 @@ class RealPageEngine(BaseScraperEngine):
             if resp.status_code != 200:
                 return results
 
+            if has_valid_portal_markup(resp.text) or "appfolio" in resp.text.lower():
+                self.last_portal_verified = True
+
             soup = BeautifulSoup(resp.text, "html.parser")
             for item in soup.select(".listing-item"):
                 text = item.get_text(" ", strip=True)
@@ -255,7 +264,14 @@ class RealPageEngine(BaseScraperEngine):
                     continue
 
                 rent = parse_currency(text)
-                if rent is None:
+                if not is_valid_rent(rent):
+                    self.last_skipped_unpriced_count += 1
+                    logger.info(
+                        "Skipping unpriced/placeholder AppFolio unit for %s: unit=%s rent=%r",
+                        self.building.name,
+                        unit_num,
+                        rent,
+                    )
                     continue
 
                 bath_match = re.search(r"\b([1-3](?:\.5)?)\s*ba(?:th)?\b", text, re.I)
@@ -394,7 +410,15 @@ class RealPageEngine(BaseScraperEngine):
                 int(sqft_match.group(1).replace(",", "")) if sqft_match else None
             )
             rent = parse_currency(text)
-            if rent is None and sqft is None:
+            if not is_valid_rent(rent):
+                self.last_skipped_unpriced_count += 1
+                logger.info(
+                    "Skipping unpriced/placeholder RealPage DOM floorplan for %s: unit=%s title=%r rent=%r",
+                    self.building.name,
+                    unit_number,
+                    unit_title,
+                    rent,
+                )
                 continue
 
             # Look for direct apply/leasing links in the card
@@ -469,6 +493,15 @@ class RealPageEngine(BaseScraperEngine):
             or item.get("baseRent")
             or item.get("price")
         )
+        if not is_valid_rent(rent):
+            self.last_skipped_unpriced_count += 1
+            logger.info(
+                "Skipping unpriced/placeholder RealPage JSON unit for %s: unit=%s rent=%r",
+                self.building.name,
+                sanitize_unit_number(raw_unit),
+                rent,
+            )
+            return None
         gross = parse_currency(item.get("gross_rent")) or rent
         net = (
             parse_currency(item.get("net_effective_rent") or item.get("effectiveRent"))

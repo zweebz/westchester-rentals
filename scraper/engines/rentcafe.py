@@ -25,6 +25,8 @@ from scraper.engines import (
     ScrapedUnitPayload,
     fetch_sightmap_units,
     format_layout_label,
+    has_valid_portal_markup,
+    is_valid_rent,
     parse_available_date,
     parse_currency,
     sanitize_unit_number,
@@ -232,6 +234,7 @@ class RentCafeEngine(BaseScraperEngine):
                     final_url = page.url
 
                     if "just a moment..." in title.lower() or "challenge-platform" in content:
+                        self.last_bot_blocked = True
                         logger.warning(
                             "Cloudflare Turnstile anti-bot challenge detected for %s; automated headless access gated",
                             self.building.name,
@@ -239,6 +242,9 @@ class RentCafeEngine(BaseScraperEngine):
                         raise RuntimeError(
                             f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({self.building.website_url})"
                         )
+
+                    if has_valid_portal_markup(content):
+                        self.last_portal_verified = True
 
                     # Check for SightMap widgets rendered dynamically
                     async with httpx.AsyncClient(
@@ -302,6 +308,15 @@ class RentCafeEngine(BaseScraperEngine):
             rent = parse_currency(
                 rent_cell.get_text(" ", strip=True) if rent_cell else row_text
             )
+            if not is_valid_rent(rent):
+                self.last_skipped_unpriced_count += 1
+                logger.info(
+                    "Skipping unpriced/placeholder RentCafe row for %s: unit=%s rent=%r",
+                    self.building.name,
+                    unit_number,
+                    rent,
+                )
+                continue
 
             avail_cell = row.select_one(
                 "[data-label*='Available'], [data-label*='Date'], .td-card-available, .available-date"
@@ -372,7 +387,15 @@ class RentCafeEngine(BaseScraperEngine):
 
             sqft = self._extract_sqft(card_text)
             rent = parse_currency(card_text)
-            if rent is None:
+            if not is_valid_rent(rent):
+                self.last_skipped_unpriced_count += 1
+                logger.info(
+                    "Skipping unpriced/placeholder RentCafe floorplan card for %s: unit=%s floorplan=%r rent=%r",
+                    self.building.name,
+                    unit_num,
+                    fp_name,
+                    rent,
+                )
                 continue
 
             results.append(
@@ -499,6 +522,15 @@ class RentCafeEngine(BaseScraperEngine):
             or item.get("rent")
             or item.get("price")
         )
+        if not is_valid_rent(rent):
+            self.last_skipped_unpriced_count += 1
+            logger.info(
+                "Skipping unpriced/placeholder RentCafe JSON unit for %s: unit=%s rent=%r",
+                self.building.name,
+                sanitize_unit_number(raw_unit),
+                rent,
+            )
+            return None
         gross_rent = parse_currency(item.get("gross_rent")) or rent
         concession = item.get("concession_notes") or item.get("Specials")
         net_rent = (

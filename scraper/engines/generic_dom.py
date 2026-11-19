@@ -22,6 +22,7 @@ from scraper.engines import (
     expand_2br_accordions,
     fetch_sightmap_units,
     format_layout_label,
+    is_valid_rent,
     parse_available_date,
     parse_currency,
     sanitize_unit_number,
@@ -171,7 +172,14 @@ class GenericDomEngine(BaseScraperEngine):
                                 if not unit_num or unit_num == "UNKNOWN":
                                     continue
                                 rent = parse_currency(u.get("price"))
-                                if rent is None:
+                                if not is_valid_rent(rent):
+                                    self.last_skipped_unpriced_count += 1
+                                    logger.info(
+                                        "Skipping unpriced/placeholder SPACES unit for %s: unit=%s rent=%r",
+                                        self.building.name,
+                                        unit_num,
+                                        rent,
+                                    )
                                     continue
                                 baths = float(u.get("bathroom_count", 2.0))
                                 sqft_raw = u.get("area")
@@ -211,7 +219,14 @@ class GenericDomEngine(BaseScraperEngine):
                 if not re.search(r"\b2\s*(?:bed|br|bedroom)\b", text, re.I):
                     continue
                 rent = parse_currency(text)
-                if rent is None:
+                if not is_valid_rent(rent):
+                    self.last_skipped_unpriced_count += 1
+                    logger.info(
+                        "Skipping unpriced/placeholder DOM card for %s: card=%d rent=%r",
+                        self.building.name,
+                        idx,
+                        rent,
+                    )
                     continue
                 unit_match = re.search(
                     r"(?:Apt\.?|Unit|#)\s*([A-Za-z0-9\-]+)", text, re.I
@@ -276,6 +291,16 @@ class GenericDomEngine(BaseScraperEngine):
             if beds != 2:
                 continue
 
+            if not is_valid_rent(rent):
+                self.last_skipped_unpriced_count += 1
+                logger.info(
+                    "Skipping unpriced/placeholder Alary unit for %s: unit=%s rent=%r",
+                    self.building.name,
+                    raw_unit,
+                    rent,
+                )
+                continue
+
             unit_number = sanitize_unit_number(raw_unit)
             results.append(
                 ScrapedUnitPayload(
@@ -304,10 +329,18 @@ class GenericDomEngine(BaseScraperEngine):
         text = soup.get_text(" ", strip=True)
 
         if "knickerbocker" in text.lower():
-            rent = parse_currency(
-                re.search(r"knickerbocker[\s\S]{0,100}\$([0-9,]+)", text, re.I)
-                or "4200"
-            ) or 4200.0
+            rent_match = re.search(
+                r"knickerbocker[\s\S]{0,100}\$([0-9,]+)", text, re.I
+            )
+            rent = parse_currency(rent_match.group(0)) if rent_match else None
+            if not is_valid_rent(rent):
+                self.last_skipped_unpriced_count += 1
+                logger.info(
+                    "Skipping unpriced/placeholder Huguenot floorplan for %s: floorplan='The Knickerbocker' rent=%r",
+                    self.building.name,
+                    rent,
+                )
+                return results
 
             results.append(
                 ScrapedUnitPayload(

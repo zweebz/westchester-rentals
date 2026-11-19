@@ -25,6 +25,72 @@ from scraper.config import BuildingTarget, SEARCH_CRITERIA, SearchCriteria
 logger = logging.getLogger(__name__)
 
 SERVICE_ACCOUNT_PATH = "scraper/serviceAccountKey.json"
+MIN_VALID_MONTHLY_RENT: float = 1000.0
+
+_BOT_BLOCK_TOKENS = (
+    "just a moment...",
+    "challenge-platform",
+    "cf-browser-verification",
+    "attention required! | cloudflare",
+    "security verification",
+    "enable javascript and cookies to continue",
+    "access denied",
+)
+
+_PORTAL_MARKUP_TOKENS = (
+    "floor plan",
+    "floorplan",
+    "bedroom",
+    "availability",
+    "available units",
+    "availunitrow",
+    "sightmap",
+    "appfolio",
+    "rentcafe",
+    "realpage",
+    "fp-card",
+    "unit-card",
+    "apartments",
+    "leasing",
+)
+
+
+def is_valid_rent(
+    rent: Optional[float],
+    min_rent: float = MIN_VALID_MONTHLY_RENT,
+) -> bool:
+    """
+    Return True only when `rent` is a finite numeric monthly rent >= `min_rent` ($1,000).
+    Rejects None, 0, negative values, and low placeholder values (e.g., 'Call for Price').
+    """
+    if rent is None or isinstance(rent, bool):
+        return False
+    try:
+        val = float(rent)
+    except (ValueError, TypeError):
+        return False
+    return val >= min_rent
+
+
+def detect_bot_block(html: Optional[str]) -> bool:
+    """Return True if an HTML response indicates a Cloudflare/WAF anti-bot challenge."""
+    if not html or not isinstance(html, str):
+        return False
+    lower = html.lower()
+    return any(token in lower for token in _BOT_BLOCK_TOKENS)
+
+
+def has_valid_portal_markup(html: Optional[str]) -> bool:
+    """
+    Return True when HTML loaded cleanly without an anti-bot challenge and
+    contains recognizable apartment/floorplan portal markup.
+    """
+    if not html or not isinstance(html, str) or len(html) < 400:
+        return False
+    if detect_bot_block(html):
+        return False
+    lower = html.lower()
+    return any(token in lower for token in _PORTAL_MARKUP_TOKENS)
 
 _IMMEDIATE_TOKENS = {
     "available now",
@@ -436,7 +502,13 @@ async def fetch_sightmap_units(
                     continue
 
                 rent = parse_currency(u.get("price"))
-                if rent is None:
+                if not is_valid_rent(rent):
+                    logger.info(
+                        "Skipping unpriced/placeholder SightMap unit %s (floorplan=%r, raw_price=%r)",
+                        unit_num,
+                        fp.get("name"),
+                        u.get("price"),
+                    )
                     continue
 
                 sqft_raw = u.get("area") or fp.get("area")
@@ -528,6 +600,9 @@ class BaseScraperEngine(ABC):
         self.criteria = criteria
         self.service_account_path = service_account_path
         self._db: Any = None
+        self.last_bot_blocked: bool = False
+        self.last_portal_verified: bool = False
+        self.last_skipped_unpriced_count: int = 0
 
     @property
     def db(self) -> Any:
@@ -553,11 +628,53 @@ class BaseScraperEngine(ABC):
         Verify whether a scraped unit satisfies Zachary & Ima's target criteria:
         1. Strictly 2-Bedroom layout (`bedrooms == 2`).
         2. Building allows 2 cats (`criteria.pet_filter.cats_allowed`).
+        3. Valid priced monthly rent (`>= $1,000/mo`, excluding 'Call for Price' placeholders).
         """
         if not self.criteria.pet_filter.cats_allowed:
             return False
 
-        return unit.bedrooms == self.criteria.target_bedrooms
+        if unit.bedrooms != self.criteria.target_bedrooms:
+            return False
+
+        return is_valid_rent(unit.rent_monthly)
+
+    def _update_fetch_health(self, raw_payload: Any) -> None:
+        """
+        Inspect the fetched raw payload to distinguish a healthy portal response
+        (with valid floorplan/unit HTML) from an outage or anti-bot challenge.
+        """
+        if isinstance(raw_payload, str):
+            if detect_bot_block(raw_payload):
+                self.last_bot_blocked = True
+            elif has_valid_portal_markup(raw_payload):
+                self.last_portal_verified = True
+            return
+
+        if not isinstance(raw_payload, dict):
+            return
+
+        if raw_payload.get("bot_challenge_detected"):
+            self.last_bot_blocked = True
+            return
+
+        bodies: List[str] = []
+        if isinstance(raw_payload.get("body"), str) and raw_payload["body"]:
+            bodies.append(raw_payload["body"])
+        pages = raw_payload.get("pages")
+        if isinstance(pages, list):
+            for p in pages:
+                if isinstance(p, dict) and isinstance(p.get("body"), str) and p["body"]:
+                    bodies.append(p["body"])
+
+        if not bodies:
+            return
+
+        any_valid = any(has_valid_portal_markup(b) for b in bodies)
+        all_blocked = all(detect_bot_block(b) for b in bodies)
+        if any_valid:
+            self.last_portal_verified = True
+        elif all_blocked:
+            self.last_bot_blocked = True
 
     def is_in_target_move_in_window(self, available_date: Optional[date]) -> bool:
         """
@@ -652,21 +769,46 @@ class BaseScraperEngine(ABC):
         return upserted_count
 
     async def scrape(self) -> List[ScrapedUnitPayload]:
-        """Execute fetch -> parse -> 2BR filter pipeline without writing to Firestore."""
+        """Execute fetch -> parse -> 2BR & valid-price filter pipeline without writing to Firestore."""
         logger.info(
             "Starting %s scraper for %s (%s)",
             self.engine_name,
             self.building.name,
             self.building.website_url,
         )
+        self.last_bot_blocked = False
+        self.last_portal_verified = False
+        self.last_skipped_unpriced_count = 0
+
         raw_payload = await self.fetch_raw()
+        self._update_fetch_health(raw_payload)
         all_units = await self.parse_units(raw_payload)
-        filtered = [u for u in all_units if self.matches_criteria(u)]
+
+        filtered: List[ScrapedUnitPayload] = []
+        skipped_unpriced = 0
+        for u in all_units:
+            if not self.matches_criteria(u):
+                if u.bedrooms == self.criteria.target_bedrooms and not is_valid_rent(
+                    u.rent_monthly
+                ):
+                    skipped_unpriced += 1
+                    logger.info(
+                        "Skipping unpriced/placeholder 2BR unit for %s: unit=%s floorplan=%r rent_monthly=%r",
+                        self.building.name,
+                        u.unit_number,
+                        u.floorplan_name,
+                        u.rent_monthly,
+                    )
+                continue
+            filtered.append(u)
+
+        self.last_skipped_unpriced_count += skipped_unpriced
 
         logger.info(
-            "Scraped %d total units (%d matching 2BR criteria) for %s",
+            "Scraped %d total units (%d priced 2BR units, %d unpriced/placeholder skipped) for %s",
             len(all_units),
             len(filtered),
+            self.last_skipped_unpriced_count,
             self.building.name,
         )
         return filtered
@@ -707,15 +849,19 @@ def get_engine_for_building(
 
 __all__ = [
     "BaseScraperEngine",
+    "MIN_VALID_MONTHLY_RENT",
     "PriceHistoryEntry",
     "ScrapedUnitPayload",
     "clear_sightmap_cache",
     "configure_playwright_asset_blocking",
+    "detect_bot_block",
     "expand_2br_accordions",
     "fetch_sightmap_units",
     "format_layout_label",
     "get_engine_for_building",
     "get_firestore_client",
+    "has_valid_portal_markup",
+    "is_valid_rent",
     "parse_available_date",
     "parse_currency",
     "sanitize_unit_number",

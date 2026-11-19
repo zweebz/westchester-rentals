@@ -51,9 +51,20 @@ const BuildingsMapView = dynamic(
   }
 );
 
+function isPricedOrBaselineUnit(unit: Unit): boolean {
+  if (unit.is_baseline) return true;
+  return (
+    typeof unit.rent_monthly === "number" &&
+    Number.isFinite(unit.rent_monthly) &&
+    unit.rent_monthly > 0
+  );
+}
+
 export default function HomePage() {
   const [buildings, setBuildings] = useState<Building[]>(SEED_BUILDINGS);
-  const [units, setUnits] = useState<Unit[]>(SEED_UNITS);
+  const [units, setUnits] = useState<Unit[]>(() =>
+    SEED_UNITS.filter(isPricedOrBaselineUnit)
+  );
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const mapsApiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 
@@ -112,15 +123,17 @@ export default function HomePage() {
         }
 
         if (!unitsSnap.empty) {
-          const loadedUnits = unitsSnap.docs.map((docSnap) => {
-            const data = docSnap.data() as Unit;
-            const offline = getOfflineEvaluation(docSnap.id);
-            return {
-              ...data,
-              id: docSnap.id,
-              dualEvaluation: offline ?? data.dualEvaluation,
-            };
-          });
+          const loadedUnits = unitsSnap.docs
+            .map((docSnap) => {
+              const data = docSnap.data() as Unit;
+              const offline = getOfflineEvaluation(docSnap.id);
+              return {
+                ...data,
+                id: docSnap.id,
+                dualEvaluation: offline ?? data.dualEvaluation,
+              };
+            })
+            .filter(isPricedOrBaselineUnit);
           const hasBaselineUnit = loadedUnits.some(
             (u) => u.is_baseline || u.id === BASELINE_UNIT.id
           );
@@ -205,7 +218,14 @@ export default function HomePage() {
   );
 
   const activeUnits = useMemo(() => {
-    return units.filter((u) => u.is_active && !u.is_baseline);
+    return units.filter(
+      (u) =>
+        u.is_active &&
+        !u.is_baseline &&
+        typeof u.rent_monthly === "number" &&
+        Number.isFinite(u.rent_monthly) &&
+        u.rent_monthly > 0
+    );
   }, [units]);
 
   const unitsMatchingToggles = useMemo(() => {

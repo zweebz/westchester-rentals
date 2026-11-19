@@ -74,7 +74,6 @@ export default function HomePage() {
     line: "ALL",
     maxWalkMinutes: DEFAULT_MAX_WALK_MINUTES,
     aprilWindowOnly: false,
-    mutualShortlistOnly: false,
     favoritesOnly: false,
     showBaseline: true,
     selectedBuildingSlug: null,
@@ -237,16 +236,9 @@ export default function HomePage() {
         return false;
       }
 
-      if (filters.mutualShortlistOnly) {
-        const isMutual =
-          u.evaluations?.zach?.status === "Shortlist" &&
-          u.evaluations?.ima?.status === "Shortlist";
-        if (!isMutual) return false;
-      }
-
       return true;
     });
-  }, [activeUnits, filters.aprilWindowOnly, filters.mutualShortlistOnly]);
+  }, [activeUnits, filters.aprilWindowOnly]);
 
   const filteredUnits = useMemo(() => {
     return unitsMatchingToggles.filter((u) => {

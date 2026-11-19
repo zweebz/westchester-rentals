@@ -4,7 +4,6 @@ import {
   Building2,
   CalendarCheck2,
   Footprints,
-  HeartHandshake,
   Home,
   MapPin,
   RotateCcw,
@@ -85,7 +84,6 @@ export function FilterBar({
       line: "ALL",
       maxWalkMinutes: DEFAULT_MAX_WALK_MINUTES,
       aprilWindowOnly: false,
-      mutualShortlistOnly: false,
       favoritesOnly: false,
       showBaseline: true,
       selectedBuildingSlug: null,
@@ -234,24 +232,6 @@ export function FilterBar({
             >
               <CalendarCheck2 className="h-3.5 w-3.5" />
               Apr 15–30 Target
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onChange({
-                  ...filters,
-                  mutualShortlistOnly: !filters.mutualShortlistOnly,
-                })
-              }
-              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                filters.mutualShortlistOnly
-                  ? "border-rose-500/60 bg-rose-500/20 text-rose-200"
-                  : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
-              }`}
-            >
-              <HeartHandshake className="h-3.5 w-3.5" />
-              Mutual Shortlist
             </button>
 
             <button

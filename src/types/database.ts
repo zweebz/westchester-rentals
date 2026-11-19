@@ -228,7 +228,6 @@ export interface FilterState {
   line: MetroNorthLine | "ALL";
   maxWalkMinutes: number;
   aprilWindowOnly: boolean;
-  mutualShortlistOnly: boolean;
   favoritesOnly: boolean;
   showBaseline: boolean;
   selectedBuildingSlug: string | null;

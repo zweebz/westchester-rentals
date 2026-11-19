@@ -42,6 +42,7 @@ interface FilterBarProps {
   filters: FilterState;
   onChange: (next: FilterState) => void;
   buildings: Building[];
+  unitCountsByBuilding: Record<string, number>;
   totalBuildings: number;
   filteredBuildingsCount: number;
   totalUnits: number;
@@ -52,6 +53,7 @@ export function FilterBar({
   filters,
   onChange,
   buildings,
+  unitCountsByBuilding,
   totalBuildings,
   filteredBuildingsCount,
   totalUnits,
@@ -292,6 +294,7 @@ export function FilterBar({
             {sortedBuildings.map((building) => {
               const active = filters.buildingSlugs.includes(building.slug);
               const theme = getMunicipalityTheme(building.city);
+              const unitCount = unitCountsByBuilding[building.slug] ?? 0;
               return (
                 <button
                   key={building.slug}
@@ -303,7 +306,7 @@ export function FilterBar({
                       : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
                   }`}
                 >
-                  {building.name}
+                  {building.name} ({unitCount})
                 </button>
               );
             })}

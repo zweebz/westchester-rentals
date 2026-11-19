@@ -227,6 +227,17 @@ export default function HomePage() {
     );
   }, [units]);
 
+  const unitCountsByBuilding = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const b of westchesterBuildings) {
+      counts[b.slug] = 0;
+    }
+    for (const u of activeUnits) {
+      counts[u.building_slug] = (counts[u.building_slug] ?? 0) + 1;
+    }
+    return counts;
+  }, [westchesterBuildings, activeUnits]);
+
   const unitsMatchingToggles = useMemo(() => {
     return activeUnits.filter((u) => {
       if (
@@ -355,6 +366,7 @@ export default function HomePage() {
         filters={filters}
         onChange={setFilters}
         buildings={westchesterBuildings}
+        unitCountsByBuilding={unitCountsByBuilding}
         totalBuildings={westchesterBuildings.length}
         filteredBuildingsCount={filteredBuildings.length}
         totalUnits={activeUnits.length}

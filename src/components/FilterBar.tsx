@@ -64,7 +64,35 @@ export function FilterBar({
     const nextCities = exists
       ? filters.cities.filter((c) => c !== city)
       : [...filters.cities, city];
-    onChange({ ...filters, cities: nextCities });
+
+    let nextBuildingSlugs = filters.buildingSlugs;
+    let nextSelectedBuildingSlug = filters.selectedBuildingSlug;
+
+    if (nextCities.length > 0) {
+      const allowedSlugs = new Set(
+        buildings
+          .filter(
+            (b) => !b.is_baseline && (nextCities as string[]).includes(b.city)
+          )
+          .map((b) => b.slug)
+      );
+      nextBuildingSlugs = filters.buildingSlugs.filter((slug) =>
+        allowedSlugs.has(slug)
+      );
+      if (
+        nextSelectedBuildingSlug &&
+        !allowedSlugs.has(nextSelectedBuildingSlug)
+      ) {
+        nextSelectedBuildingSlug = null;
+      }
+    }
+
+    onChange({
+      ...filters,
+      cities: nextCities,
+      buildingSlugs: nextBuildingSlugs,
+      selectedBuildingSlug: nextSelectedBuildingSlug,
+    });
   };
 
   const toggleBuilding = (slug: string) => {
@@ -76,7 +104,13 @@ export function FilterBar({
   };
 
   const sortedBuildings = [...buildings]
-    .filter((b) => !b.is_baseline)
+    .filter((b) => {
+      if (b.is_baseline) return false;
+      if (filters.cities.length > 0) {
+        return (filters.cities as string[]).includes(b.city);
+      }
+      return true;
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const resetFilters = () => {
@@ -291,25 +325,35 @@ export function FilterBar({
             Building Name (Multi-Select)
           </label>
           <div className="flex flex-wrap gap-2">
-            {sortedBuildings.map((building) => {
-              const active = filters.buildingSlugs.includes(building.slug);
-              const theme = getMunicipalityTheme(building.city);
-              const unitCount = unitCountsByBuilding[building.slug] ?? 0;
-              return (
-                <button
-                  key={building.slug}
-                  type="button"
-                  onClick={() => toggleBuilding(building.slug)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                    active
-                      ? theme.filterActive
-                      : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
-                  }`}
-                >
-                  {building.name} ({unitCount})
-                </button>
-              );
-            })}
+            {sortedBuildings.length === 0 ? (
+              <span className="text-xs italic text-slate-500">
+                No tracked buildings in the selected{" "}
+                {filters.cities.length === 1
+                  ? "municipality"
+                  : "municipalities"}
+                .
+              </span>
+            ) : (
+              sortedBuildings.map((building) => {
+                const active = filters.buildingSlugs.includes(building.slug);
+                const theme = getMunicipalityTheme(building.city);
+                const unitCount = unitCountsByBuilding[building.slug] ?? 0;
+                return (
+                  <button
+                    key={building.slug}
+                    type="button"
+                    onClick={() => toggleBuilding(building.slug)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? theme.filterActive
+                        : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                    }`}
+                  >
+                    {building.name} ({unitCount})
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
       </div>

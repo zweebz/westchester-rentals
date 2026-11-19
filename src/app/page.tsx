@@ -167,6 +167,43 @@ export default function HomePage() {
     [buildings]
   );
 
+  // Prune any stale building selections that fall outside the currently selected municipalities
+  useEffect(() => {
+    if (filters.cities.length === 0) return;
+
+    const allowedSlugs = new Set(
+      westchesterBuildings
+        .filter((b) => (filters.cities as string[]).includes(b.city))
+        .map((b) => b.slug)
+    );
+
+    const hasOutOfScopeSlugs = filters.buildingSlugs.some(
+      (slug) => !allowedSlugs.has(slug)
+    );
+    const selectedOutOfScope =
+      filters.selectedBuildingSlug !== null &&
+      !allowedSlugs.has(filters.selectedBuildingSlug);
+
+    if (hasOutOfScopeSlugs || selectedOutOfScope) {
+      setFilters((prev) => ({
+        ...prev,
+        buildingSlugs: prev.buildingSlugs.filter((slug) =>
+          allowedSlugs.has(slug)
+        ),
+        selectedBuildingSlug:
+          prev.selectedBuildingSlug &&
+          allowedSlugs.has(prev.selectedBuildingSlug)
+            ? prev.selectedBuildingSlug
+            : null,
+      }));
+    }
+  }, [
+    filters.cities,
+    filters.buildingSlugs,
+    filters.selectedBuildingSlug,
+    westchesterBuildings,
+  ]);
+
   const buildingsBySlug = useMemo(() => {
     const map = new Map<string, Building>();
     for (const b of buildings) {

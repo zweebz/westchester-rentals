@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   Footprints,
+  Home,
   Maximize2,
   ShieldCheck,
   SlidersHorizontal,
@@ -18,6 +19,7 @@ import { FavoriteStarButton } from "@/components/FavoriteStarButton";
 import { PriceHistorySparkline } from "@/components/PriceHistorySparkline";
 import { getMunicipalityTheme } from "@/lib/colors";
 import {
+  compareToBaseline,
   getUnitPricePerSqFt,
   getUnitEstTotalWithFees,
 } from "@/lib/pricing";
@@ -27,6 +29,8 @@ import type { Building, Unit } from "@/types/database";
 interface UnitCardProps {
   unit: Unit;
   building?: Building;
+  baselineUnit?: Unit | null;
+  baselineBuilding?: Building | null;
   googleRating?: number | null;
   googleReviewCount?: number | null;
   googleMapsUrl?: string | null;
@@ -41,6 +45,8 @@ export function isWithinAprilTargetWindow(dateStr: string | null): boolean {
 export function UnitCard({
   unit,
   building,
+  baselineUnit,
+  baselineBuilding,
   googleRating: googleRatingProp,
   googleReviewCount: googleReviewCountProp,
   googleMapsUrl: googleMapsUrlProp,
@@ -55,6 +61,10 @@ export function UnitCard({
   const inTargetWindow = isWithinAprilTargetWindow(unit.available_date);
   const pricePerSqFt = getUnitPricePerSqFt(unit);
   const estTotalWithFees = getUnitEstTotalWithFees(unit, building);
+  const baselineComparison =
+    !unit.is_baseline && baselineUnit
+      ? compareToBaseline(unit, building, baselineUnit, baselineBuilding)
+      : null;
   const theme = getMunicipalityTheme(building?.city);
 
   const commute230Park =
@@ -372,6 +382,114 @@ export function UnitCard({
             </span>
           </div>
         )}
+
+        {/* Comparison Delta Pills vs. Current Apt (Shanti Tower 3F Baseline) */}
+        {baselineComparison &&
+          (baselineComparison.rentDelta != null ||
+            baselineComparison.sqftDelta != null ||
+            baselineComparison.ppsfDelta != null ||
+            baselineComparison.commute230ParkDelta != null ||
+            baselineComparison.commuteSaksDelta != null) && (
+            <div className="mt-2.5 rounded-lg border border-cyan-500/20 bg-cyan-950/20 px-2 py-1.5">
+              <div className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-cyan-300/80">
+                <Home className="h-2.5 w-2.5 text-cyan-400" />
+                <span>vs. Current Apt (LIC 3F)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {baselineComparison.rentDelta != null && (
+                  <span
+                    title={`Est. total w/ fees delta vs. Shanti Tower 3F ($3,451.26/mo): ${
+                      baselineComparison.rentDelta >= 0 ? "+" : "-"
+                    }$${Math.abs(baselineComparison.rentDelta).toLocaleString(
+                      "en-US",
+                      {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      }
+                    )}/mo`}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                      baselineComparison.rentDelta <= 0
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                        : "border-amber-500/35 bg-amber-500/15 text-amber-200"
+                    }`}
+                  >
+                    {baselineComparison.rentDelta >= 0 ? "+" : "-"}$
+                    {Math.abs(
+                      Math.round(baselineComparison.rentDelta)
+                    ).toLocaleString()}
+                    /mo
+                  </span>
+                )}
+
+                {baselineComparison.sqftDelta != null && (
+                  <span
+                    title={`Space delta vs. 660 sq ft baseline${
+                      baselineComparison.sqftPctGain != null
+                        ? ` (${baselineComparison.sqftPctGain >= 0 ? "+" : ""}${baselineComparison.sqftPctGain}%)`
+                        : ""
+                    }`}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                      baselineComparison.sqftDelta >= 0
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                        : "border-rose-500/35 bg-rose-500/15 text-rose-300"
+                    }`}
+                  >
+                    {baselineComparison.sqftDelta >= 0 ? "+" : ""}
+                    {baselineComparison.sqftDelta.toLocaleString()} sq ft
+                    {baselineComparison.sqftPctGain != null && (
+                      <span className="ml-0.5 opacity-80">
+                        ({baselineComparison.sqftPctGain >= 0 ? "+" : ""}
+                        {baselineComparison.sqftPctGain}%)
+                      </span>
+                    )}
+                  </span>
+                )}
+
+                {baselineComparison.ppsfDelta != null && (
+                  <span
+                    title="Price per sq ft difference vs. $5.23/sq ft baseline"
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                      baselineComparison.ppsfDelta <= 0
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                        : "border-rose-500/35 bg-rose-500/15 text-rose-300"
+                    }`}
+                  >
+                    {baselineComparison.ppsfDelta >= 0 ? "+" : "-"}$
+                    {Math.abs(baselineComparison.ppsfDelta).toFixed(2)}/sf
+                  </span>
+                )}
+
+                {baselineComparison.commute230ParkDelta != null && (
+                  <span
+                    title="Commute to 230 Park Ave vs. 18m LIC baseline"
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                      baselineComparison.commute230ParkDelta <= 0
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                        : "border-slate-700 bg-slate-800/70 text-slate-300"
+                    }`}
+                  >
+                    230 Park{" "}
+                    {baselineComparison.commute230ParkDelta >= 0 ? "+" : ""}
+                    {baselineComparison.commute230ParkDelta}m
+                  </span>
+                )}
+
+                {baselineComparison.commuteSaksDelta != null && (
+                  <span
+                    title="Commute to Saks Fifth Ave vs. 20m LIC baseline"
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                      baselineComparison.commuteSaksDelta <= 0
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                        : "border-slate-700 bg-slate-800/70 text-slate-300"
+                    }`}
+                  >
+                    Saks {baselineComparison.commuteSaksDelta >= 0 ? "+" : ""}
+                    {baselineComparison.commuteSaksDelta}m
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
         {unit.concession_notes && (
           <div

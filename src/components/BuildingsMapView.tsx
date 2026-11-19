@@ -13,18 +13,23 @@ import {
   Camera,
   Clock,
   Filter,
+  Home,
   MapPin,
+  Pin,
   Star,
   Timer,
   TrainFront,
 } from "lucide-react";
 import { FavoriteStarButton } from "@/components/FavoriteStarButton";
 import { getMunicipalityTheme } from "@/lib/colors";
+import { getUnitPricePerSqFt } from "@/lib/pricing";
 import type { Building, Unit } from "@/types/database";
 
 export interface BuildingsMapViewProps {
   buildings: Building[];
   units: Unit[];
+  baselineBuilding?: Building | null;
+  baselineUnit?: Unit | null;
   selectedBuildingSlug?: string | null;
   onSelectBuilding: (slug: string | null) => void;
   onToggleFavorite?: (slug: string) => void;
@@ -35,6 +40,12 @@ export interface BuildingsMapViewProps {
 // ---------------------------------------------------------------------------
 // SVG Pin Definitions (High-DPI Data URIs)
 // ---------------------------------------------------------------------------
+
+const BASELINE_PIN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 46" width="36" height="46">
+  <path d="M18 1C8.61 1 1 8.61 1 18c0 13 15.6 26.2 16.3 26.8.3.3.5.5.7.5s.4-.2.7-.5C19.4 44.2 35 31 35 18 35 8.61 27.39 1 18 1z" fill="#0891b2" stroke="#ffffff" stroke-width="2.5"/>
+  <path d="M18 9.5L10.5 16h2.2v7h4v-4.5h2.6V23h4v-7h2.2L18 9.5z" fill="#ffffff"/>
+</svg>`;
+const BASELINE_PIN_URI = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(BASELINE_PIN_SVG)}`;
 
 const FAVORITE_PIN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 42" width="32" height="42">
   <path d="M16 1C7.72 1 1 7.72 1 16c0 11.5 13.8 23.8 14.5 24.4.3.3.7.4.5.4s.8-.1 1-.4C17.2 39.8 31 27.5 31 16 31 7.72 24.28 1 16 1z" fill="#f59e0b" stroke="#ffffff" stroke-width="2"/>
@@ -56,13 +67,18 @@ const STANDARD_PIN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2
 const STANDARD_PIN_URI = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(STANDARD_PIN_SVG)}`;
 
 function getPinIcon(
-  type: "favorite" | "selected" | "standard"
+  type: "baseline" | "favorite" | "selected" | "standard"
 ): google.maps.Icon | string {
   let url: string;
   let width: number;
   let height: number;
 
   switch (type) {
+    case "baseline":
+      url = BASELINE_PIN_URI;
+      width = 36;
+      height = 46;
+      break;
     case "selected":
       url = SELECTED_PIN_URI;
       width = 34;
@@ -247,6 +263,8 @@ function MapBoundsController({
 export function BuildingsMapView({
   buildings,
   units,
+  baselineBuilding,
+  baselineUnit,
   selectedBuildingSlug,
   onSelectBuilding,
   onToggleFavorite,
@@ -272,22 +290,31 @@ export function BuildingsMapView({
     }
   }, [selectedBuildingSlug]);
 
+  // Combine Westchester buildings with the pinned baseline home (if enabled)
+  const allMapBuildings = useMemo(() => {
+    if (!baselineBuilding) return buildings;
+    const alreadyPresent = buildings.some(
+      (b) => b.slug === baselineBuilding.slug
+    );
+    return alreadyPresent ? buildings : [...buildings, baselineBuilding];
+  }, [buildings, baselineBuilding]);
+
   // Plottable buildings with valid coordinates
   const plottableBuildings = useMemo(() => {
-    return buildings.filter(
+    return allMapBuildings.filter(
       (b) =>
         typeof b.latitude === "number" &&
         typeof b.longitude === "number" &&
         !isNaN(b.latitude) &&
         !isNaN(b.longitude)
     );
-  }, [buildings]);
+  }, [allMapBuildings]);
 
   // Active building currently selected for InfoWindow
   const activeBuilding = useMemo(() => {
     if (!activeBuildingSlug) return null;
-    return buildings.find((b) => b.slug === activeBuildingSlug) ?? null;
-  }, [buildings, activeBuildingSlug]);
+    return allMapBuildings.find((b) => b.slug === activeBuildingSlug) ?? null;
+  }, [allMapBuildings, activeBuildingSlug]);
 
   // Units for active building
   const activeBuildingUnits = useMemo(() => {
@@ -388,20 +415,33 @@ export function BuildingsMapView({
           />
 
           {plottableBuildings.map((building) => {
-            const isSelected = building.slug === selectedBuildingSlug;
-            const isFav = Boolean(building.is_favorite);
-            const pinType = isSelected
+            const isBaseline = Boolean(building.is_baseline);
+            const isSelected = !isBaseline && building.slug === selectedBuildingSlug;
+            const isFav = !isBaseline && Boolean(building.is_favorite);
+            const pinType = isBaseline
+              ? "baseline"
+              : isSelected
               ? "selected"
               : isFav
               ? "favorite"
               : "standard";
-            const zIndex = isSelected ? 200 : isFav ? 150 : 50;
+            const zIndex = isBaseline
+              ? 250
+              : isSelected
+              ? 200
+              : isFav
+              ? 150
+              : 50;
 
             return (
               <Marker
                 key={building.slug}
                 position={{ lat: building.latitude!, lng: building.longitude! }}
-                title={building.name}
+                title={
+                  isBaseline
+                    ? `${building.name} — Current Apt (LIC Baseline)`
+                    : building.name
+                }
                 icon={getPinIcon(pinType)}
                 zIndex={zIndex}
                 onClick={() => setActiveBuildingSlug(building.slug)}
@@ -449,6 +489,13 @@ export function BuildingsMapView({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                        {activeBuilding.is_baseline && (
+                          <span className="inline-flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan-200">
+                            <Home className="h-2.5 w-2.5" />
+                            Current Apt (LIC Baseline)
+                          </span>
+                        )}
+
                         {activeTheme && (
                           <span
                             className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${activeTheme.badge}`}
@@ -458,7 +505,8 @@ export function BuildingsMapView({
                           </span>
                         )}
 
-                        {typeof activeBuilding.google_rating === "number" &&
+                        {!activeBuilding.is_baseline &&
+                          typeof activeBuilding.google_rating === "number" &&
                           !isNaN(activeBuilding.google_rating) &&
                           activeBuilding.google_rating > 0 && (
                             <span className="inline-flex items-center gap-0.5 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
@@ -478,13 +526,16 @@ export function BuildingsMapView({
 
                       <h4 className="truncate text-sm font-bold text-white">
                         {activeBuilding.name}
+                        {activeBuilding.is_baseline && baselineUnit
+                          ? ` — Unit ${baselineUnit.unit_number}`
+                          : ""}
                       </h4>
                       <p className="truncate text-[11px] text-slate-400">
                         {activeBuilding.address}
                       </p>
                     </div>
 
-                    {onToggleFavorite && (
+                    {!activeBuilding.is_baseline && onToggleFavorite && (
                       <FavoriteStarButton
                         isFavorite={Boolean(activeBuilding.is_favorite)}
                         buildingName={activeBuilding.name}
@@ -507,7 +558,10 @@ export function BuildingsMapView({
 
                     <div className="flex items-center gap-1 rounded bg-indigo-500/10 px-2 py-1 text-indigo-300">
                       <Timer className="h-3 w-3 shrink-0 text-indigo-400" />
-                      <span>~{activeBuilding.peak_commute_minutes}m GCT</span>
+                      <span>
+                        ~{activeBuilding.peak_commute_minutes}m{" "}
+                        {activeBuilding.is_baseline ? "Midtown" : "GCT"}
+                      </span>
                     </div>
 
                     {typeof activeBuilding.commute_230_park_minutes ===
@@ -531,45 +585,92 @@ export function BuildingsMapView({
                     )}
                   </div>
 
-                  {/* Available Units & Pricing Range */}
-                  <div className="mt-2.5 flex items-center justify-between border-t border-slate-800 pt-2 text-[11px]">
-                    <span className="text-slate-400">
-                      {activeBuildingUnits.length}{" "}
-                      {activeBuildingUnits.length === 1
-                        ? "2BR Unit"
-                        : "2BR Units"}
-                    </span>
-                    <span className="font-semibold text-emerald-400">
-                      {activePriceDisplay}
-                    </span>
-                  </div>
+                  {/* Available Units & Pricing Range (or Baseline Summary) */}
+                  {activeBuilding.is_baseline && baselineUnit ? (
+                    <div className="mt-2.5 space-y-1.5 border-t border-slate-800 pt-2 text-[11px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-300">
+                          {baselineUnit.layout} &bull;{" "}
+                          {baselineUnit.sqft?.toLocaleString()} sq ft
+                        </span>
+                        <span className="font-semibold text-cyan-300">
+                          $
+                          {baselineUnit.rent_monthly?.toLocaleString("en-US", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                          /mo
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-slate-400">
+                        <span className="inline-flex items-center gap-1 text-cyan-300/90">
+                          <Pin className="h-2.5 w-2.5" />
+                          Pinned Read-Only Reference
+                        </span>
+                        <span className="font-semibold text-amber-300">
+                          {getUnitPricePerSqFt(baselineUnit) != null
+                            ? `$${getUnitPricePerSqFt(baselineUnit)!.toFixed(2)}/sf`
+                            : ""}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mt-2.5 flex items-center justify-between border-t border-slate-800 pt-2 text-[11px]">
+                        <span className="text-slate-400">
+                          {activeBuildingUnits.length}{" "}
+                          {activeBuildingUnits.length === 1
+                            ? "2BR Unit"
+                            : "2BR Units"}
+                        </span>
+                        <span className="font-semibold text-emerald-400">
+                          {activePriceDisplay}
+                        </span>
+                      </div>
 
-                  {/* Action Button: Filter Units */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectBuilding(
-                        selectedBuildingSlug === activeBuilding.slug
-                          ? null
-                          : activeBuilding.slug
-                      );
-                    }}
-                    className={`mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-semibold transition ${
-                      selectedBuildingSlug === activeBuilding.slug
-                        ? "border-sky-500/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30"
-                        : "border-slate-700 bg-slate-800 text-slate-200 hover:border-slate-600 hover:bg-slate-700 hover:text-white"
-                    }`}
-                  >
-                    <Filter className="h-3 w-3" />
-                    {selectedBuildingSlug === activeBuilding.slug
-                      ? "Clear Building Filter"
-                      : "Filter Units to this Building"}
-                  </button>
+                      {/* Action Button: Filter Units */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectBuilding(
+                            selectedBuildingSlug === activeBuilding.slug
+                              ? null
+                              : activeBuilding.slug
+                          );
+                        }}
+                        className={`mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-semibold transition ${
+                          selectedBuildingSlug === activeBuilding.slug
+                            ? "border-sky-500/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30"
+                            : "border-slate-700 bg-slate-800 text-slate-200 hover:border-slate-600 hover:bg-slate-700 hover:text-white"
+                        }`}
+                      >
+                        <Filter className="h-3 w-3" />
+                        {selectedBuildingSlug === activeBuilding.slug
+                          ? "Clear Building Filter"
+                          : "Filter Units to this Building"}
+                      </button>
+                    </>
+                  )}
                 </div>
               </InfoWindow>
             )}
         </Map>
       </APIProvider>
+
+      {baselineBuilding && (
+        <button
+          type="button"
+          onClick={() => setActiveBuildingSlug(baselineBuilding.slug)}
+          className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-slate-950/90 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 shadow-lg backdrop-blur transition hover:border-cyan-300 hover:bg-cyan-950/90"
+          title={`Focus ${baselineBuilding.name} (${baselineBuilding.address})`}
+        >
+          <Home className="h-3.5 w-3.5 text-cyan-400" />
+          <span>
+            Current Apt: {baselineBuilding.name}
+            {baselineUnit ? ` ${baselineUnit.unit_number}` : ""}
+          </span>
+        </button>
+      )}
     </div>
   );
 }

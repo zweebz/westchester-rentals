@@ -1,29 +1,108 @@
 import rawBuildings from "../../shared/buildings.json";
 import type {
   Building,
-  MetroNorthLine,
+  BuildingCity,
   ScraperEngine,
+  TransitLine,
   Unit,
-  WestchesterCity,
 } from "@/types/database";
 
-export const SEED_BUILDINGS: Building[] = rawBuildings.map((b) => ({
-  name: b.name,
-  slug: b.slug,
-  city: b.city as WestchesterCity,
-  address: b.address,
-  station: b.station,
-  line: b.line as MetroNorthLine,
-  walk_time_minutes: b.walk_time_minutes,
-  peak_commute_minutes: b.peak_commute_minutes,
-  pet_policy: b.pet_policy,
-  parking_monthly_fee: b.parking_monthly_fee,
-  amenity_fee_annual: b.amenity_fee_annual,
-  website_url: b.website_url,
-  scraper_engine: b.scraper_engine as ScraperEngine,
-}));
+interface RawBuildingEntry {
+  name: string;
+  slug: string;
+  city: string;
+  address: string;
+  station: string;
+  line: string;
+  walk_time_minutes: number;
+  peak_commute_minutes: number;
+  pet_policy: string;
+  parking_monthly_fee: number | null;
+  amenity_fee_annual: number | null;
+  website_url: string;
+  scraper_engine: string;
+  is_baseline?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  commute_230_park_minutes?: number | null;
+  commute_saks_minutes?: number | null;
+  station_walk_minutes?: number | null;
+}
+
+export const SEED_BUILDINGS: Building[] = (rawBuildings as RawBuildingEntry[]).map(
+  (b) => ({
+    name: b.name,
+    slug: b.slug,
+    city: b.city as BuildingCity,
+    address: b.address,
+    station: b.station,
+    line: b.line as TransitLine,
+    walk_time_minutes: b.walk_time_minutes,
+    peak_commute_minutes: b.peak_commute_minutes,
+    pet_policy: b.pet_policy,
+    parking_monthly_fee: b.parking_monthly_fee,
+    amenity_fee_annual: b.amenity_fee_annual,
+    website_url: b.website_url,
+    scraper_engine: b.scraper_engine as ScraperEngine,
+    ...(b.is_baseline ? { is_baseline: true } : {}),
+    ...(typeof b.latitude === "number" ? { latitude: b.latitude } : {}),
+    ...(typeof b.longitude === "number" ? { longitude: b.longitude } : {}),
+    ...(typeof b.commute_230_park_minutes === "number"
+      ? { commute_230_park_minutes: b.commute_230_park_minutes }
+      : {}),
+    ...(typeof b.commute_saks_minutes === "number"
+      ? { commute_saks_minutes: b.commute_saks_minutes }
+      : {}),
+    ...(typeof b.station_walk_minutes === "number"
+      ? { station_walk_minutes: b.station_walk_minutes }
+      : {}),
+  })
+);
+
+export const BASELINE_BUILDING: Building =
+  SEED_BUILDINGS.find((b) => b.is_baseline) ?? {
+    name: "Shanti Tower",
+    slug: "shanti-tower-lic",
+    city: "Long Island City",
+    address: "37-34 29th St, Long Island City, NY 11101",
+    station: "39 Av / Queens Plaza (N/W/7/E/M/R)",
+    line: "NYC Subway",
+    walk_time_minutes: 4,
+    peak_commute_minutes: 18,
+    commute_230_park_minutes: 18,
+    commute_saks_minutes: 20,
+    station_walk_minutes: 4,
+    latitude: 40.7556,
+    longitude: -73.9345,
+    pet_policy: "Cats allowed (2 cats)",
+    parking_monthly_fee: 0,
+    amenity_fee_annual: 0,
+    website_url: "https://streeteasy.com/building/37_34-29-street-long_island_city",
+    scraper_engine: "custom",
+    is_baseline: true,
+  };
+
+export const BASELINE_UNIT: Unit = {
+  id: "shanti-tower-3f-baseline",
+  building_slug: "shanti-tower-lic",
+  unit_number: "3F",
+  layout: "1BR / 1BA",
+  bedrooms: 1,
+  bathrooms: 1,
+  sqft: 660,
+  rent_monthly: 3451.26,
+  gross_rent: 3451.26,
+  net_effective_rent: 3451.26,
+  concession_notes: null,
+  available_date: null,
+  floorplan_name: "Current Home (LIC)",
+  is_active: true,
+  is_baseline: true,
+  direct_url: "https://streeteasy.com/building/37_34-29-street-long_island_city",
+};
 
 export const SEED_UNITS: Unit[] = [
+  BASELINE_UNIT,
   {
     id: "360-huguenot_4B",
     building_slug: "360-huguenot",

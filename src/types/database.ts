@@ -8,10 +8,14 @@ export type WestchesterCity =
   | "Port Chester"
   | "Pelham";
 
+export type BuildingCity = WestchesterCity | "Long Island City";
+
 export type MetroNorthLine =
   | "New Haven Line"
   | "Harlem Line"
   | "Hudson Line";
+
+export type TransitLine = MetroNorthLine | "NYC Subway";
 
 export type ScraperEngine =
   | "rentcafe"
@@ -131,9 +135,9 @@ export interface Building {
   slug: string;
   name: string;
   address: string;
-  city: WestchesterCity;
+  city: BuildingCity;
   station: string;
-  line: MetroNorthLine;
+  line: TransitLine;
   walk_time_minutes: number;
   peak_commute_minutes: number;
   pet_policy: string;
@@ -142,6 +146,7 @@ export interface Building {
   website_url: string;
   scraper_engine: ScraperEngine;
   is_favorite?: boolean;
+  is_baseline?: boolean;
   // Google Reviews & Places API integration
   google_rating?: number | null;
   google_review_count?: number | null;
@@ -183,6 +188,7 @@ export interface Unit {
   available_date: string | null;
   floorplan_name?: string | null;
   is_active: boolean;
+  is_baseline?: boolean;
   direct_url: string;
   first_seen_at?: string | null;
   last_scraped_at?: string | null;
@@ -224,6 +230,7 @@ export interface FilterState {
   aprilWindowOnly: boolean;
   mutualShortlistOnly: boolean;
   favoritesOnly: boolean;
+  showBaseline: boolean;
   selectedBuildingSlug: string | null;
   sortBy: UnitSortOption;
   sortDirection: SortDirection;

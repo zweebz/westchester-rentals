@@ -328,5 +328,26 @@
     "amenity_fee_annual": 1260,
     "website_url": "https://theleafnewrochelle.com/floorplans/",
     "scraper_engine": "realpage"
+  },
+  {
+    "name": "Shanti Tower",
+    "slug": "shanti-tower-lic",
+    "city": "Long Island City",
+    "address": "37-34 29th St, Long Island City, NY 11101",
+    "station": "39 Av / Queens Plaza (N/W/7/E/M/R)",
+    "line": "NYC Subway",
+    "walk_time_minutes": 4,
+    "peak_commute_minutes": 18,
+    "commute_230_park_minutes": 18,
+    "commute_saks_minutes": 20,
+    "station_walk_minutes": 4,
+    "latitude": 40.7556,
+    "longitude": -73.9345,
+    "pet_policy": "Cats allowed (2 cats)",
+    "parking_monthly_fee": 0,
+    "amenity_fee_annual": 0,
+    "website_url": "https://streeteasy.com/building/37_34-29-street-long_island_city",
+    "scraper_engine": "custom",
+    "is_baseline": true
   }
 ]

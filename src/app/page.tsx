@@ -13,6 +13,7 @@ import {
   Map as MapIcon,
   X,
 } from "lucide-react";
+import { BaselineApartmentBanner } from "@/components/BaselineApartmentBanner";
 import { BuildingGrid } from "@/components/BuildingGrid";
 import { FilterBar } from "@/components/FilterBar";
 import { SortControls } from "@/components/SortControls";
@@ -20,7 +21,12 @@ import {
   isWithinAprilTargetWindow,
   UnitCard,
 } from "@/components/UnitCard";
-import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
+import {
+  BASELINE_BUILDING,
+  BASELINE_UNIT,
+  SEED_BUILDINGS,
+  SEED_UNITS,
+} from "@/data/seed-buildings";
 import { db } from "@/lib/firebase";
 import { sortUnits } from "@/lib/pricing";
 import { getOfflineEvaluation } from "@/lib/scoring";
@@ -59,6 +65,7 @@ export default function HomePage() {
     aprilWindowOnly: false,
     mutualShortlistOnly: false,
     favoritesOnly: false,
+    showBaseline: true,
     selectedBuildingSlug: null,
     sortBy: "price",
     sortDirection: "asc",
@@ -94,7 +101,14 @@ export default function HomePage() {
           const loadedBuildings = buildingsSnap.docs.map(
             (docSnap) => docSnap.data() as Building
           );
-          setBuildings(loadedBuildings);
+          const hasBaseline = loadedBuildings.some(
+            (b) => b.is_baseline || b.slug === BASELINE_BUILDING.slug
+          );
+          setBuildings(
+            hasBaseline
+              ? loadedBuildings
+              : [...loadedBuildings, BASELINE_BUILDING]
+          );
         }
 
         if (!unitsSnap.empty) {
@@ -107,7 +121,12 @@ export default function HomePage() {
               dualEvaluation: offline ?? data.dualEvaluation,
             };
           });
-          setUnits(loadedUnits);
+          const hasBaselineUnit = loadedUnits.some(
+            (u) => u.is_baseline || u.id === BASELINE_UNIT.id
+          );
+          setUnits(
+            hasBaselineUnit ? loadedUnits : [BASELINE_UNIT, ...loadedUnits]
+          );
         }
       } catch (err) {
         console.warn("Using local seed fallback (Firestore fetch error):", err);
@@ -121,6 +140,21 @@ export default function HomePage() {
     };
   }, []);
 
+  const baselineBuilding = useMemo(
+    () => buildings.find((b) => b.is_baseline) ?? BASELINE_BUILDING,
+    [buildings]
+  );
+
+  const baselineUnit = useMemo(
+    () => units.find((u) => u.is_baseline) ?? BASELINE_UNIT,
+    [units]
+  );
+
+  const westchesterBuildings = useMemo(
+    () => buildings.filter((b) => !b.is_baseline),
+    [buildings]
+  );
+
   const buildingsBySlug = useMemo(() => {
     const map = new Map<string, Building>();
     for (const b of buildings) {
@@ -131,8 +165,11 @@ export default function HomePage() {
   const buildingMap = buildingsBySlug;
 
   const filteredBuildings = useMemo(() => {
-    return buildings.filter((b) => {
-      if (filters.cities.length > 0 && !filters.cities.includes(b.city)) {
+    return westchesterBuildings.filter((b) => {
+      if (
+        filters.cities.length > 0 &&
+        !(filters.cities as string[]).includes(b.city)
+      ) {
         return false;
       }
       if (
@@ -154,7 +191,7 @@ export default function HomePage() {
       return true;
     });
   }, [
-    buildings,
+    westchesterBuildings,
     filters.cities,
     filters.buildingSlugs,
     filters.line,
@@ -168,7 +205,7 @@ export default function HomePage() {
   );
 
   const activeUnits = useMemo(() => {
-    return units.filter((u) => u.is_active);
+    return units.filter((u) => u.is_active && !u.is_baseline);
   }, [units]);
 
   const unitsMatchingToggles = useMemo(() => {
@@ -222,7 +259,7 @@ export default function HomePage() {
   const handleToggleFavorite = useCallback(
     async (buildingSlug: string) => {
       const target = buildingsBySlug.get(buildingSlug);
-      if (!target) return;
+      if (!target || target.is_baseline) return;
 
       const previousValue = Boolean(target.is_favorite);
       const nextValue = !previousValue;
@@ -305,8 +342,8 @@ export default function HomePage() {
       <FilterBar
         filters={filters}
         onChange={setFilters}
-        buildings={buildings}
-        totalBuildings={buildings.length}
+        buildings={westchesterBuildings}
+        totalBuildings={westchesterBuildings.length}
         filteredBuildingsCount={filteredBuildings.length}
         totalUnits={activeUnits.length}
         filteredUnitsCount={filteredUnits.length}
@@ -421,6 +458,13 @@ export default function HomePage() {
               </div>
             </div>
 
+            {filters.showBaseline && (
+              <BaselineApartmentBanner
+                unit={baselineUnit}
+                building={baselineBuilding}
+              />
+            )}
+
             {sortedUnits.length === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
                 <p className="text-sm font-medium text-slate-300">
@@ -438,6 +482,8 @@ export default function HomePage() {
                     key={unit.id}
                     unit={unit}
                     building={buildingsBySlug.get(unit.building_slug)}
+                    baselineUnit={baselineUnit}
+                    baselineBuilding={baselineBuilding}
                     onToggleFavorite={handleToggleFavorite}
                   />
                 ))}
@@ -480,6 +526,8 @@ export default function HomePage() {
             <BuildingsMapView
               buildings={filteredBuildings}
               units={unitsMatchingToggles}
+              baselineBuilding={filters.showBaseline ? baselineBuilding : null}
+              baselineUnit={filters.showBaseline ? baselineUnit : null}
               selectedBuildingSlug={filters.selectedBuildingSlug}
               onSelectBuilding={(slug: string | null) =>
                 setFilters((prev) => ({ ...prev, selectedBuildingSlug: slug }))
@@ -540,6 +588,13 @@ export default function HomePage() {
               </div>
             </div>
 
+            {filters.showBaseline && (
+              <BaselineApartmentBanner
+                unit={baselineUnit}
+                building={baselineBuilding}
+              />
+            )}
+
             {sortedUnits.length === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
                 <p className="text-sm font-medium text-slate-300">
@@ -559,6 +614,8 @@ export default function HomePage() {
                     key={unit.id}
                     unit={unit}
                     building={buildingsBySlug.get(unit.building_slug)}
+                    baselineUnit={baselineUnit}
+                    baselineBuilding={baselineBuilding}
                     onToggleFavorite={handleToggleFavorite}
                   />
                 ))}
@@ -575,6 +632,8 @@ export default function HomePage() {
             <BuildingsMapView
               buildings={filteredBuildings}
               units={unitsMatchingToggles}
+              baselineBuilding={filters.showBaseline ? baselineBuilding : null}
+              baselineUnit={filters.showBaseline ? baselineUnit : null}
               selectedBuildingSlug={filters.selectedBuildingSlug}
               onSelectBuilding={(slug: string | null) =>
                 setFilters((prev) => ({ ...prev, selectedBuildingSlug: slug }))
@@ -627,6 +686,14 @@ export default function HomePage() {
             </div>
 
             <div className="max-h-[640px] overflow-y-auto pr-1 space-y-3">
+              {filters.showBaseline && (
+                <BaselineApartmentBanner
+                  unit={baselineUnit}
+                  building={baselineBuilding}
+                  compact
+                />
+              )}
+
               {sortedUnits.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-8 text-center">
                   <p className="text-sm font-medium text-slate-300">
@@ -641,6 +708,8 @@ export default function HomePage() {
                     key={unit.id}
                     unit={unit}
                     building={buildingsBySlug.get(unit.building_slug)}
+                    baselineUnit={baselineUnit}
+                    baselineBuilding={baselineBuilding}
                     onToggleFavorite={handleToggleFavorite}
                   />
                 ))

@@ -81,6 +81,15 @@ export const MUNICIPALITY_COLORS: Record<string, MunicipalityTheme> = {
     text: "text-fuchsia-400",
     pillBg: "bg-fuchsia-500/10",
   },
+  "Long Island City": {
+    name: "Long Island City",
+    badge: "border border-cyan-400/40 bg-cyan-500/20 text-cyan-200",
+    border: "border-cyan-400/40 hover:border-cyan-400/70",
+    borderSubtle: "border-cyan-500/30",
+    filterActive: "border-cyan-500/60 bg-cyan-500/20 text-cyan-200 shadow-sm",
+    text: "text-cyan-300",
+    pillBg: "bg-cyan-500/15",
+  },
 };
 
 export const DEFAULT_MUNICIPALITY_THEME: MunicipalityTheme = {

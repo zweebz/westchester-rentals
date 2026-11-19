@@ -15,12 +15,13 @@ import {
 } from "lucide-react";
 import { FavoriteStarButton } from "@/components/FavoriteStarButton";
 import { getMunicipalityTheme } from "@/lib/colors";
-import type { Building, MetroNorthLine, ScraperEngine } from "@/types/database";
+import type { Building, ScraperEngine, TransitLine } from "@/types/database";
 
-const LINE_BADGE_STYLES: Record<MetroNorthLine, string> = {
+const LINE_BADGE_STYLES: Record<TransitLine, string> = {
   "New Haven Line": "bg-red-500/15 text-red-300 border-red-500/30",
   "Harlem Line": "bg-blue-500/15 text-blue-300 border-blue-500/30",
   "Hudson Line": "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+  "NYC Subway": "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
 };
 
 const ENGINE_BADGE_STYLES: Record<ScraperEngine, string> = {

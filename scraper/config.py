@@ -147,6 +147,10 @@ def load_target_buildings(
 
     buildings: Dict[str, BuildingTarget] = {}
     for item in raw_data:
+        # Exclude read-only baseline comparison properties (e.g., Shanti Tower LIC)
+        # so the scraper pipeline never attempts to crawl or deactivate baseline units.
+        if isinstance(item, dict) and item.get("is_baseline") is True:
+            continue
         record = _BuildingRecord.model_validate(item)
         if record.slug in buildings:
             raise ValueError(

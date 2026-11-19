@@ -441,3 +441,95 @@ export function getPriceHistorySummary(
   };
 }
 
+export interface BaselineComparison {
+  /** Monthly all-in delta: unitTotalWithFees - baselineTotalWithFees */
+  rentDelta: number | null;
+  /** Base gross rent delta: unitGrossRent - baselineGrossRent */
+  grossRentDelta: number | null;
+  /** Square footage delta: unit.sqft - baselineUnit.sqft */
+  sqftDelta: number | null;
+  /** Percentage space gain/loss relative to baseline sqft (rounded integer, e.g. 79 for +79%) */
+  sqftPctGain: number | null;
+  /** Price per sq ft delta: unitPricePerSqFt - baselinePricePerSqFt */
+  ppsfDelta: number | null;
+  /** Commute delta to 230 Park Ave in minutes (unit building - baseline building) */
+  commute230ParkDelta: number | null;
+  /** Commute delta to Saks Fifth Ave in minutes (unit building - baseline building) */
+  commuteSaksDelta: number | null;
+}
+
+/**
+ * Compute exact comparison deltas for a candidate apartment against the pinned
+ * baseline home (Shanti Tower Unit 3F: 660 sq ft, $3,451.26/mo, $5.23/sq ft).
+ */
+export function compareToBaseline(
+  unit: Unit,
+  building: Building | null | undefined,
+  baselineUnit: Unit | null | undefined,
+  baselineBuilding: Building | null | undefined
+): BaselineComparison | null {
+  if (!baselineUnit || unit.is_baseline) {
+    return null;
+  }
+
+  const unitTotalWithFees = getUnitEstTotalWithFees(unit, building);
+  const baselineTotalWithFees = getUnitEstTotalWithFees(
+    baselineUnit,
+    baselineBuilding
+  );
+  const rentDelta =
+    unitTotalWithFees != null && baselineTotalWithFees != null
+      ? Number((unitTotalWithFees - baselineTotalWithFees).toFixed(2))
+      : null;
+
+  const unitGrossRent = getUnitGrossRent(unit);
+  const baselineGrossRent = getUnitGrossRent(baselineUnit);
+  const grossRentDelta =
+    unitGrossRent != null && baselineGrossRent != null
+      ? Number((unitGrossRent - baselineGrossRent).toFixed(2))
+      : null;
+
+  const unitSqft =
+    unit.sqft != null && !isNaN(unit.sqft) && unit.sqft > 0 ? unit.sqft : null;
+  const baselineSqft =
+    baselineUnit.sqft != null &&
+    !isNaN(baselineUnit.sqft) &&
+    baselineUnit.sqft > 0
+      ? baselineUnit.sqft
+      : null;
+
+  const sqftDelta =
+    unitSqft != null && baselineSqft != null ? unitSqft - baselineSqft : null;
+  const sqftPctGain =
+    sqftDelta != null && baselineSqft != null
+      ? Math.round((sqftDelta / baselineSqft) * 100)
+      : null;
+
+  const unitPpsf = getUnitPricePerSqFt(unit);
+  const baselinePpsf = getUnitPricePerSqFt(baselineUnit);
+  const ppsfDelta =
+    unitPpsf != null && baselinePpsf != null
+      ? Number((unitPpsf - baselinePpsf).toFixed(2))
+      : null;
+
+  const unit230 = toFiniteNumber(building?.commute_230_park_minutes);
+  const base230 = toFiniteNumber(baselineBuilding?.commute_230_park_minutes);
+  const commute230ParkDelta =
+    unit230 != null && base230 != null ? unit230 - base230 : null;
+
+  const unitSaks = toFiniteNumber(building?.commute_saks_minutes);
+  const baseSaks = toFiniteNumber(baselineBuilding?.commute_saks_minutes);
+  const commuteSaksDelta =
+    unitSaks != null && baseSaks != null ? unitSaks - baseSaks : null;
+
+  return {
+    rentDelta,
+    grossRentDelta,
+    sqftDelta,
+    sqftPctGain,
+    ppsfDelta,
+    commute230ParkDelta,
+    commuteSaksDelta,
+  };
+}
+

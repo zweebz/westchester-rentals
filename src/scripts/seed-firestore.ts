@@ -53,11 +53,13 @@ async function seedFirestore(): Promise<void> {
   const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   const db = getFirestore(app);
 
+  const targetBuildings = SEED_BUILDINGS.filter((b) => !b.is_baseline);
+
   console.log(
-    `Seeding ${SEED_BUILDINGS.length} Westchester luxury buildings into Firestore project "${firebaseConfig.projectId}"...`
+    `Seeding ${targetBuildings.length} Westchester luxury buildings into Firestore project "${firebaseConfig.projectId}"...`
   );
 
-  for (const building of SEED_BUILDINGS) {
+  for (const building of targetBuildings) {
     const buildingRef = doc(db, "buildings", building.slug);
     await setDoc(
       buildingRef,

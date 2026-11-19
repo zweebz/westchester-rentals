@@ -5,6 +5,7 @@ import {
   CalendarCheck2,
   Footprints,
   HeartHandshake,
+  Home,
   MapPin,
   RotateCcw,
   Star,
@@ -73,9 +74,9 @@ export function FilterBar({
     onChange({ ...filters, buildingSlugs: nextSlugs });
   };
 
-  const sortedBuildings = [...buildings].sort((a, b) =>
-    a.name.localeCompare(b.name)
-  );
+  const sortedBuildings = [...buildings]
+    .filter((b) => !b.is_baseline)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const resetFilters = () => {
     onChange({
@@ -86,6 +87,7 @@ export function FilterBar({
       aprilWindowOnly: false,
       mutualShortlistOnly: false,
       favoritesOnly: false,
+      showBaseline: true,
       selectedBuildingSlug: null,
       sortBy: "price",
       sortDirection: "asc",
@@ -273,6 +275,29 @@ export function FilterBar({
                 }`}
               />
               Show Favorites
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...filters,
+                  showBaseline: !filters.showBaseline,
+                })
+              }
+              aria-pressed={filters.showBaseline}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                filters.showBaseline
+                  ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+              }`}
+            >
+              <Home
+                className={`h-3.5 w-3.5 ${
+                  filters.showBaseline ? "text-cyan-300" : ""
+                }`}
+              />
+              Show Current Apt Baseline
             </button>
           </div>
         </div>

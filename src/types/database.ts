@@ -160,6 +160,13 @@ export interface Building {
   has_street_view?: boolean;
 }
 
+export interface PriceHistoryEntry {
+  date: string; // ISO date string (YYYY-MM-DD)
+  rent_monthly: number;
+  net_effective_rent?: number | null;
+  available_date?: string | null;
+}
+
 export interface Unit {
   /** Deterministic Firestore document ID: `{building_slug}_{unit_number}` */
   id: string;
@@ -177,6 +184,10 @@ export interface Unit {
   floorplan_name?: string | null;
   is_active: boolean;
   direct_url: string;
+  first_seen_at?: string | null;
+  last_scraped_at?: string | null;
+  last_seen_at?: string | null;
+  price_history?: PriceHistoryEntry[];
   evaluations?: {
     zach?: ReviewerEvaluation;
     ima?: ReviewerEvaluation;

@@ -15,6 +15,7 @@ import {
   TrainFront,
 } from "lucide-react";
 import { FavoriteStarButton } from "@/components/FavoriteStarButton";
+import { PriceHistorySparkline } from "@/components/PriceHistorySparkline";
 import { getMunicipalityTheme } from "@/lib/colors";
 import {
   getUnitPricePerSqFt,
@@ -380,6 +381,8 @@ export function UnitCard({
             🎁 {unit.concession_notes}
           </div>
         )}
+
+        <PriceHistorySparkline unit={unit} />
 
         {/* Dedicated Mobile Tour Walkthrough Action Button */}
         <div className="mt-3">

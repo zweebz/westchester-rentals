@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import logging
+import re
 import sys
 from typing import Any, Dict, List, Optional, Set
 
@@ -30,6 +31,7 @@ from scraper.config import (
 )
 from scraper.engines import (
     BaseScraperEngine,
+    PriceHistoryEntry,
     ScrapedUnitPayload,
     clear_sightmap_cache,
     get_engine_for_building,
@@ -109,6 +111,140 @@ def evaluate_unit_diff(
     )
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _extract_iso_date_prefix(raw_timestamp: Any) -> Optional[str]:
+    if isinstance(raw_timestamp, str) and len(raw_timestamp) >= 10:
+        prefix = raw_timestamp[:10]
+        if _ISO_DATE_RE.match(prefix):
+            return prefix
+    return None
+
+
+def _to_optional_float(raw_value: Any) -> Optional[float]:
+    if raw_value is None or isinstance(raw_value, bool):
+        return None
+    if isinstance(raw_value, (int, float)):
+        return float(raw_value)
+    return None
+
+
+def build_updated_price_history(
+    existing_doc_data: Optional[Dict[str, Any]],
+    unit: ScrapedUnitPayload,
+    today_iso: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Append or deduplicate a unit's historical price & availability snapshot.
+
+    - Preserves valid prior entries without mutating `existing_doc_data`.
+    - Backfills a prior snapshot for legacy Firestore documents that lack
+      `price_history` when rent, net rent, or availability has changed.
+    - Deduplicates unchanged consecutive runs and overwrites same-day changes
+      so there is at most one snapshot per calendar date.
+    """
+    today_str = today_iso or datetime.now(timezone.utc).date().isoformat()
+
+    history: List[Dict[str, Any]] = []
+    raw_history = (existing_doc_data or {}).get("price_history")
+    if isinstance(raw_history, list):
+        for item in raw_history:
+            if not isinstance(item, dict):
+                continue
+            item_date = item.get("date")
+            item_rent = _to_optional_float(item.get("rent_monthly"))
+            if not isinstance(item_date, str) or item_rent is None:
+                continue
+            item_net = _to_optional_float(item.get("net_effective_rent"))
+            raw_avail = item.get("available_date")
+            item_avail = (
+                raw_avail.strip()
+                if isinstance(raw_avail, str) and raw_avail.strip()
+                else None
+            )
+            history.append(
+                PriceHistoryEntry(
+                    date=item_date,
+                    rent_monthly=item_rent,
+                    net_effective_rent=item_net,
+                    available_date=item_avail,
+                ).model_dump()
+            )
+
+    current_rent = _to_optional_float(unit.rent_monthly)
+    if current_rent is None:
+        return history
+
+    current_net = _to_optional_float(unit.net_effective_rent)
+    if current_net is None:
+        current_net = current_rent
+
+    if isinstance(unit.available_date, date):
+        current_avail: Optional[str] = unit.available_date.isoformat()
+    elif isinstance(unit.available_date, str) and unit.available_date.strip():
+        current_avail = unit.available_date.strip()
+    else:
+        current_avail = None
+
+    # Legacy backfill if existing Firestore doc had no `price_history` yet
+    if not history and existing_doc_data:
+        prev_rent = _to_optional_float(existing_doc_data.get("rent_monthly"))
+        if prev_rent is not None:
+            prev_net = _to_optional_float(existing_doc_data.get("net_effective_rent"))
+            if prev_net is None:
+                prev_net = prev_rent
+            raw_prev_avail = existing_doc_data.get("available_date")
+            prev_avail = (
+                raw_prev_avail.strip()
+                if isinstance(raw_prev_avail, str) and raw_prev_avail.strip()
+                else None
+            )
+            if (prev_rent, prev_net, prev_avail) != (
+                current_rent,
+                current_net,
+                current_avail,
+            ):
+                prev_date = (
+                    _extract_iso_date_prefix(existing_doc_data.get("first_seen_at"))
+                    or _extract_iso_date_prefix(existing_doc_data.get("last_scraped_at"))
+                    or _extract_iso_date_prefix(existing_doc_data.get("last_seen_at"))
+                )
+                if prev_date and prev_date != today_str:
+                    history.append(
+                        PriceHistoryEntry(
+                            date=prev_date,
+                            rent_monthly=prev_rent,
+                            net_effective_rent=prev_net,
+                            available_date=prev_avail,
+                        ).model_dump()
+                    )
+
+    new_entry = PriceHistoryEntry(
+        date=today_str,
+        rent_monthly=current_rent,
+        net_effective_rent=current_net,
+        available_date=current_avail,
+    ).model_dump()
+
+    if not history:
+        history.append(new_entry)
+    else:
+        last = history[-1]
+        unchanged = (
+            last.get("rent_monthly") == new_entry["rent_monthly"]
+            and last.get("net_effective_rent") == new_entry["net_effective_rent"]
+            and last.get("available_date") == new_entry["available_date"]
+        )
+        if not unchanged:
+            if last.get("date") == today_str:
+                history[-1] = new_entry
+            else:
+                history.append(new_entry)
+
+    return history
+
+
 def ingest_building_units_to_firestore(
     db: Any,
     engine: BaseScraperEngine,
@@ -148,6 +284,16 @@ def ingest_building_units_to_firestore(
         payload["is_active"] = True
         payload["last_scraped_at"] = now_iso
         payload["last_seen_at"] = now_iso
+        payload["first_seen_at"] = (
+            (existing_data or {}).get("first_seen_at")
+            or (existing_data or {}).get("last_scraped_at")
+            or now_iso
+        )
+        payload["price_history"] = build_updated_price_history(
+            existing_doc_data=existing_data,
+            unit=unit,
+            today_iso=now_iso[:10],
+        )
         # Strictly guarantee `evaluations` and `dualEvaluation` are never overwritten
         payload.pop("evaluations", None)
         payload.pop("dualEvaluation", None)

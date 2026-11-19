@@ -1,4 +1,10 @@
-import type { Building, SortDirection, Unit, UnitSortOption } from "@/types/database";
+import type {
+  Building,
+  PriceHistoryEntry,
+  SortDirection,
+  Unit,
+  UnitSortOption,
+} from "@/types/database";
 import { calculateReviewerTotal } from "@/lib/scoring";
 
 export interface SortOptionConfig {
@@ -331,5 +337,107 @@ export function sortUnits(
 
     return a.id.localeCompare(b.id);
   });
+}
+
+export interface PriceTrendSummary {
+  entries: PriceHistoryEntry[];
+  initialRent: number;
+  currentRent: number;
+  totalDelta: number;
+  percentChange: number;
+  lastDelta: number;
+  daysOnMarket: number | null;
+  availabilityChanged: boolean;
+}
+
+function parseTimestampMs(rawDate: string | null | undefined): number | null {
+  if (!rawDate || typeof rawDate !== "string") return null;
+  const trimmed = rawDate.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Normalize a unit's `price_history` chronologically and compute trend metrics
+ * and days-on-market without mutating the source array.
+ */
+export function getPriceHistorySummary(
+  unit: Unit,
+  now: Date = new Date()
+): PriceTrendSummary | null {
+  const rawEntries = Array.isArray(unit.price_history) ? unit.price_history : [];
+  const entries = rawEntries
+    .filter(
+      (entry): entry is PriceHistoryEntry =>
+        Boolean(entry) &&
+        typeof entry.date === "string" &&
+        entry.date.trim().length > 0 &&
+        typeof entry.rent_monthly === "number" &&
+        Number.isFinite(entry.rent_monthly) &&
+        entry.rent_monthly > 0 &&
+        parseTimestampMs(entry.date) !== null
+    )
+    .map((entry) => ({
+      date: entry.date.trim(),
+      rent_monthly: entry.rent_monthly,
+      net_effective_rent:
+        typeof entry.net_effective_rent === "number" &&
+        Number.isFinite(entry.net_effective_rent)
+          ? entry.net_effective_rent
+          : null,
+      available_date:
+        typeof entry.available_date === "string" && entry.available_date.trim()
+          ? entry.available_date.trim()
+          : null,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const firstSeenMs =
+    parseTimestampMs(unit.first_seen_at) ??
+    (entries.length > 0 ? parseTimestampMs(entries[0].date) : null);
+
+  const daysOnMarket =
+    firstSeenMs !== null
+      ? Math.max(0, Math.floor((now.getTime() - firstSeenMs) / (1000 * 60 * 60 * 24)))
+      : null;
+
+  if (entries.length === 0 && daysOnMarket === null) {
+    return null;
+  }
+
+  const fallbackRent = getUnitGrossRent(unit) ?? 0;
+  const initialRent = entries.length > 0 ? entries[0].rent_monthly : fallbackRent;
+  const currentRent =
+    entries.length > 0 ? entries[entries.length - 1].rent_monthly : fallbackRent;
+  const totalDelta = Number((currentRent - initialRent).toFixed(2));
+  const percentChange =
+    initialRent > 0 ? Number(((totalDelta / initialRent) * 100).toFixed(1)) : 0;
+  const lastDelta =
+    entries.length >= 2
+      ? Number(
+          (
+            entries[entries.length - 1].rent_monthly -
+            entries[entries.length - 2].rent_monthly
+          ).toFixed(2)
+        )
+      : 0;
+
+  const distinctAvailDates = new Set(
+    entries
+      .map((entry) => entry.available_date)
+      .filter((d): d is string => Boolean(d))
+  );
+
+  return {
+    entries,
+    initialRent,
+    currentRent,
+    totalDelta,
+    percentChange,
+    lastDelta,
+    daysOnMarket,
+    availabilityChanged: distinctAvailDates.size > 1,
+  };
 }
 

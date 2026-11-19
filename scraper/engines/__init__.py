@@ -472,6 +472,15 @@ async def fetch_sightmap_units(
     return results
 
 
+class PriceHistoryEntry(BaseModel):
+    """Historical pricing and availability snapshot for a tracked 2BR unit."""
+
+    date: str  # ISO date string (YYYY-MM-DD)
+    rent_monthly: float
+    net_effective_rent: Optional[float] = None
+    available_date: Optional[str] = None
+
+
 class ScrapedUnitPayload(BaseModel):
     """
     Normalized 2BR apartment unit record ready for Firestore persistence.
@@ -622,9 +631,11 @@ class BaseScraperEngine(ABC):
             "last_scraped_at": now_iso,
             "last_seen_at": now_iso,
         }
-        # Strictly guarantee reviews are never overwritten
+        # Strictly guarantee reviews and historical fields are never overwritten
         data.pop("evaluations", None)
         data.pop("dualEvaluation", None)
+        data.pop("price_history", None)
+        data.pop("first_seen_at", None)
         return data
 
     def upsert_units(self, units: List[ScrapedUnitPayload]) -> int:
@@ -696,6 +707,7 @@ def get_engine_for_building(
 
 __all__ = [
     "BaseScraperEngine",
+    "PriceHistoryEntry",
     "ScrapedUnitPayload",
     "clear_sightmap_cache",
     "configure_playwright_asset_blocking",

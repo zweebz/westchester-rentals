@@ -25,6 +25,8 @@ westchester-rentals/
 ├── package.json                     # Next.js 15 + React 19 + Tailwind v4 + Firebase
 ├── tsconfig.json                    # TypeScript configuration (@/* -> ./src/*)
 ├── start-dev.bat                    # One-click desktop launcher (Next.js + Chrome)
+├── shared/
+│   └── buildings.json               # Single source of truth for all 22 tracked luxury buildings
 ├── src/
 │   ├── app/                         # Next.js App Router
 │   │   ├── globals.css              # Tailwind CSS v4 variables and custom styles
@@ -36,23 +38,30 @@ westchester-rentals/
 │   │   ├── FilterBar.tsx            # Multi-city, line, walk-time slider & April window toggle
 │   │   ├── BuildingCard.tsx         # Commute badges, pet policy, fees, and unit counts
 │   │   ├── BuildingGrid.tsx         # Responsive grid of luxury properties
+│   │   ├── BuildingsMapView.tsx     # Interactive Google Maps view of properties
 │   │   ├── DualEvaluationWidget.tsx # Zach & Ima 1-5 rating, status, notes & Mutual Shortlist
+│   │   ├── FavoriteStarButton.tsx   # Building favorite toggle button
+│   │   ├── PriceHistorySparkline.tsx # Unit rent trend SVG sparkline & expandable history
+│   │   ├── SortControls.tsx         # Sort field & direction controls
 │   │   └── UnitCard.tsx             # Pricing, concession notes, April badge & embedded review UI
 │   ├── data/
-│   │   └── seed-buildings.ts        # 11 target luxury buildings schema and transit specs
+│   │   └── seed-buildings.ts        # Imports shared/buildings.json for SEED_BUILDINGS + seed units
 │   ├── lib/
 │   │   ├── firebase.ts              # Client-side typed Firebase/Firestore initialization
-│   │   ├── pricing.ts               # Sort comparators, net effective calculations, tie-breakers
+│   │   ├── pricing.ts               # Sort comparators, net effective, fee totals & price trends
 │   │   └── scoring.ts               # 100-point rubric, veto gates, consensus tier engine
 │   ├── scripts/
 │   │   └── seed-firestore.ts        # Standalone Firestore seeder (npx tsx src/scripts/seed-firestore.ts)
 │   └── types/
-│       └── database.ts              # TypeScript models (Building, Unit, DualEvaluation)
+│       └── database.ts              # TypeScript models (Building, Unit, PriceHistoryEntry, DualEvaluation)
 └── scraper/
     ├── requirements.txt             # Python dependencies (httpx, playwright, bs4, firebase-admin)
-    ├── config.py                    # Registry of 11 target buildings, live URLs, and engines
+    ├── config.py                    # Loads shared/buildings.json into validated BuildingTarget registry
+    ├── geo.py                       # Google Geocoding & Street View metadata enrichment
     ├── notifier.py                  # Dual-recipient HTML email dispatcher via smtplib STARTTLS
-    ├── runner.py                    # Orchestrator, Firestore diff engine, CLI entrypoint
+    ├── places.py                    # Google Places rating & review enrichment
+    ├── routes.py                    # Google Routes walk & GCT/office commute enrichment
+    ├── runner.py                    # Orchestrator, Firestore diff & price_history engine, CLI entrypoint
     ├── serviceAccountKey.json       # Firebase Admin service account key (gitignored)
     └── engines/
         ├── __init__.py              # BaseScraperEngine, parse_available_date, fetch_sightmap_units
@@ -114,23 +123,34 @@ Configured in GitHub repository secrets for the 6-hour automated scraper cron (`
 
 ## 4. Phase 3 Scraper Engine & SightMap Architecture
 
-The scraper pipeline orchestrates 11 luxury properties across Westchester County via specialized engines subclassed from `BaseScraperEngine` (`scraper/engines/__init__.py`).
+The scraper pipeline orchestrates **22** luxury properties across Westchester County—defined in `shared/buildings.json` as the single source of truth—via specialized engines subclassed from `BaseScraperEngine` (`scraper/engines/__init__.py`).
 
 ### Target Building & Engine Registry
 
 | Building Slug | Property Name | City | Engine Type | Transit & Line | Walk / Express GCT |
 | --- | --- | --- | --- | --- | --- |
 | `360-huguenot` | 360 Huguenot | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 5m walk / 33m GCT |
-| `stella-new-rochelle` | Stella | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
-| `the-leaf-new-rochelle` | The Leaf | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
-| `3thirty3` | 3THIRTY3 | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 6m walk / 33m GCT |
 | `the-millennia` | The Millennia | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 7m walk / 33m GCT |
+| `stella-new-rochelle` | Stella | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
+| `one-clinton-park` | One Clinton Park | New Rochelle | `BozzutoEngine` | New Rochelle (New Haven) | 7m walk / 33m GCT |
 | `two-clinton-park` | Two Clinton Park | New Rochelle | `BozzutoEngine` | New Rochelle (New Haven) | 6m walk / 33m GCT |
+| `3thirty3` | 3THIRTY3 | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 6m walk / 33m GCT |
+| `encore-new-rochelle` | Encore | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 6m walk / 33m GCT |
+| `the-alary` | The Alary | New Rochelle | `GenericDomEngine` | New Rochelle (New Haven) | 6m walk / 33m GCT |
+| `modera-new-rochelle` | Modera New Rochelle | New Rochelle | `GenericDomEngine` | New Rochelle (New Haven) | 7m walk / 33m GCT |
+| `allen-modern` | Allen Modern Apartments | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 3m walk / 33m GCT |
+| `the-rockwell` | The Rockwell | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 10m walk / 33m GCT |
+| `the-illustrator` | The Illustrator | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 11m walk / 33m GCT |
+| `the-huguenot` | The Huguenot | New Rochelle | `GenericDomEngine` | New Rochelle (New Haven) | 5m walk / 33m GCT |
+| `the-standard-new-rochelle` | The Standard | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
+| `skyline-new-rochelle` | Skyline New Rochelle | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 5m walk / 33m GCT |
+| `shearwood-station` | Shearwood Station | New Rochelle | `RentCafeEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
 | `the-continuum` | The Continuum | White Plains | `RentCafeEngine` | White Plains (Harlem) | 3m walk / 35m GCT |
 | `25-north-lex` | 25 North Lex | White Plains | `GenericDomEngine` | White Plains (Harlem) | 2m walk / 35m GCT |
 | `sawyer-place` | Sawyer Place | Yonkers | `RentCafeEngine` | Yonkers (Hudson) | 5m walk / 31m GCT |
 | `avalon-harrison` | Avalon Harrison | Harrison | `AvalonEngine` | Harrison (New Haven) | 1m walk / 40m GCT |
-| `the-mason-mamaroneck` | The Mason Mamaroneck | Mamaroneck | `RealPageEngine` | Mamaroneck (New Haven) | 8m walk / 38m GCT |
+| `the-mason-mamaroneck` | The Mason Mamaroneck | Mamaroneck | `RentCafeEngine` | Mamaroneck (New Haven) | 8m walk / 38m GCT |
+| `the-leaf-new-rochelle` | The Leaf | New Rochelle | `RealPageEngine` | New Rochelle (New Haven) | 4m walk / 33m GCT |
 
 ### Engrain SightMap REST API Ingestion (`fetch_sightmap_units`)
 
@@ -188,6 +208,13 @@ Dispatches formatted Discord embed cards and Telegram HTML notifications with 0.
 Zach and Ima maintain independent evaluations on any 2BR unit:
 
 ```typescript
+interface PriceHistoryEntry {
+  date: string;                       // ISO date string (YYYY-MM-DD)
+  rent_monthly: number;
+  net_effective_rent?: number | null;
+  available_date?: string | null;
+}
+
 interface Unit {
   id: string;                         // "{building_slug}_{unit_number}"
   building_slug: string;
@@ -203,6 +230,10 @@ interface Unit {
   available_date: string | null;      // ISO string "YYYY-MM-DD"
   is_active: boolean;
   direct_url: string;
+  first_seen_at?: string | null;
+  last_scraped_at?: string | null;
+  last_seen_at?: string | null;
+  price_history?: PriceHistoryEntry[];
   dualEvaluation?: DualEvaluation;
   evaluations?: {
     zach?: ReviewerEvaluation;
@@ -219,7 +250,7 @@ interface ReviewerEvaluation {
 ```
 
 > [!CRITICAL]
-> **Dual Review Preservation Rule**: When the automated scraper updates units via `doc_ref.set(payload, merge=True)`, the upsert payload **must strictly omit or pop the `evaluations` and `dualEvaluation` keys** (`payload.pop("evaluations", None)`, `payload.pop("dualEvaluation", None)`). Existing reviews, ratings, and notes submitted by Zach and Ima must never be overwritten or erased by automated scraping passes.
+> **Dual Review & Historical Data Preservation Rule**: When the automated scraper updates units via `doc_ref.set(payload, merge=True)`, `ingest_building_units_to_firestore` appends price/availability changes to `price_history` (deduplicating unchanged consecutive runs) and preserves `first_seen_at`, while the upsert payload **must strictly omit or pop the `evaluations` and `dualEvaluation` keys** (`payload.pop("evaluations", None)`, `payload.pop("dualEvaluation", None)`). Existing reviews, ratings, and notes submitted by Zach and Ima must never be overwritten or erased by automated scraping passes.
 
 ---
 

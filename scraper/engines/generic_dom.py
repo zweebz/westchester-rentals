@@ -143,6 +143,8 @@ class GenericDomEngine(BaseScraperEngine):
                 self.building.name,
             )
             fallback_units = await self.fetch_configured_sightmap_fallback()
+            if self.last_sightmap_api_verified:
+                self.last_bot_blocked = False
             for unit in fallback_units:
                 if unit.bedrooms == 2:
                     seen_units[unit.unit_number] = unit
@@ -210,59 +212,64 @@ class GenericDomEngine(BaseScraperEngine):
                     sightmap_units = await self.fetch_sightmap_with_tracking(
                         client, body or page_url, self.building.website_url
                     )
+                    if self.last_sightmap_api_verified:
+                        self.last_bot_blocked = False
                     for unit in sightmap_units:
                         if unit.bedrooms == 2 and unit.unit_number not in seen_units:
                             seen_units[unit.unit_number] = unit
 
-            # 5. Check rendered DOM cards
-            soup = BeautifulSoup(body, "html.parser")
-            candidates = soup.select(
-                ".unit-card, .apartment-card, .floorplan-card, .availability-row, tr[data-unit], [class*='unit-row']"
-            )
-            for idx, node in enumerate(candidates, start=1):
-                text = node.get_text(" ", strip=True)
-                if not re.search(r"\b2\s*(?:bed|br|bedroom)\b", text, re.I):
-                    continue
-                rent = parse_currency(text)
-                if not is_valid_rent(rent):
-                    self.last_skipped_unpriced_count += 1
-                    logger.info(
-                        "Skipping unpriced/placeholder DOM card for %s: card=%d rent=%r",
-                        self.building.name,
-                        idx,
-                        rent,
+            # 5. Check rendered DOM cards (skip when SightMap API already returned verified inventory)
+            if not self.last_sightmap_api_verified:
+                soup = BeautifulSoup(body, "html.parser")
+                candidates = soup.select(
+                    ".unit-card, .apartment-card, .floorplan-card, .availability-row, tr[data-unit], [class*='unit-row']"
+                )
+                for idx, node in enumerate(candidates, start=1):
+                    text = node.get_text(" ", strip=True)
+                    if not re.search(r"\b2\s*(?:bed|br|bedroom)\b", text, re.I):
+                        continue
+                    rent = parse_currency(text)
+                    if not is_valid_rent(rent):
+                        self.last_skipped_unpriced_count += 1
+                        logger.info(
+                            "Skipping unpriced/placeholder DOM card for %s: card=%d rent=%r",
+                            self.building.name,
+                            idx,
+                            rent,
+                        )
+                        continue
+                    unit_match = re.search(
+                        r"(?:Apt\.?|Unit|#)\s*([A-Za-z0-9\-]+)", text, re.I
                     )
-                    continue
-                unit_match = re.search(
-                    r"(?:Apt\.?|Unit|#)\s*([A-Za-z0-9\-]+)", text, re.I
-                )
-                raw_u = unit_match.group(1) if unit_match else f"2BR-{idx}"
-                unit_number = sanitize_unit_number(raw_u)
-                if unit_number in seen_units:
-                    continue
-                sqft_match = re.search(
-                    r"\b([0-9]{1,2},?[0-9]{3}|[7-9][0-9]{2})\s*(?:sq\.?\s*ft\.?|sf)\b",
-                    text,
-                    re.I,
-                )
-                sqft = (
-                    int(sqft_match.group(1).replace(",", "")) if sqft_match else None
-                )
-                seen_units[unit_number] = ScrapedUnitPayload(
-                    unit_number=unit_number,
-                    layout="2BR / 2BA",
-                    bedrooms=2,
-                    bathrooms=2.0,
-                    sqft=sqft,
-                    rent_monthly=rent,
-                    gross_rent=rent,
-                    net_effective_rent=rent,
-                    available_date=parse_available_date(text),
-                    direct_url=page_url,
-                )
+                    raw_u = unit_match.group(1) if unit_match else f"2BR-{idx}"
+                    unit_number = sanitize_unit_number(raw_u)
+                    if unit_number in seen_units:
+                        continue
+                    sqft_match = re.search(
+                        r"\b([0-9]{1,2},?[0-9]{3}|[7-9][0-9]{2})\s*(?:sq\.?\s*ft\.?|sf)\b",
+                        text,
+                        re.I,
+                    )
+                    sqft = (
+                        int(sqft_match.group(1).replace(",", "")) if sqft_match else None
+                    )
+                    seen_units[unit_number] = ScrapedUnitPayload(
+                        unit_number=unit_number,
+                        layout="2BR / 2BA",
+                        bedrooms=2,
+                        bathrooms=2.0,
+                        sqft=sqft,
+                        rent_monthly=rent,
+                        gross_rent=rent,
+                        net_effective_rent=rent,
+                        available_date=parse_available_date(text),
+                        direct_url=page_url,
+                    )
 
         if not seen_units and not self.last_sightmap_api_verified:
             fallback_units = await self.fetch_configured_sightmap_fallback()
+            if self.last_sightmap_api_verified:
+                self.last_bot_blocked = False
             for unit in fallback_units:
                 if unit.bedrooms == 2:
                     seen_units[unit.unit_number] = unit

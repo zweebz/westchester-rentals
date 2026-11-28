@@ -33,8 +33,18 @@ _BOT_BLOCK_TOKENS = (
     "cf-browser-verification",
     "attention required! | cloudflare",
     "security verification",
+    "this website uses a security service to protect against malicious bots",
+    "_cf_chl_opt",
     "enable javascript and cookies to continue",
     "access denied",
+)
+
+# Passive Cloudflare JS detection beacon injected into normal HTTP 200 RentCafe/SecureCafe pages.
+# Stripping this specific passive script URL prevents false-positive WAF blocks while preserving
+# detection of real Cloudflare interstitial/Turnstile challenge pages.
+_PASSIVE_CF_JSD_RE = re.compile(
+    r"/cdn-cgi/challenge-platform/(?:h/[a-z0-9]+/)?scripts/jsd/main\.js",
+    flags=re.IGNORECASE,
 )
 
 _PORTAL_MARKUP_TOKENS = (
@@ -77,8 +87,8 @@ def detect_bot_block(html: Optional[str]) -> bool:
     """Return True if an HTML response indicates a Cloudflare/WAF anti-bot challenge."""
     if not html or not isinstance(html, str):
         return False
-    lower = html.lower()
-    return any(token in lower for token in _BOT_BLOCK_TOKENS)
+    cleaned = _PASSIVE_CF_JSD_RE.sub("", html).lower()
+    return any(token in cleaned for token in _BOT_BLOCK_TOKENS)
 
 
 def has_valid_portal_markup(html: Optional[str]) -> bool:

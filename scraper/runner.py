@@ -579,7 +579,7 @@ async def run_all_scrapers(
                 notes = _get_building_tech_note(building)
                 if engine.last_skipped_unpriced_count > 0:
                     notes = f"{notes} ({engine.last_skipped_unpriced_count} unpriced skipped)"
-            elif engine.last_bot_blocked or building.slug == "modera-new-rochelle":
+            elif engine.last_bot_blocked:
                 status_label = "BLOCKED"
                 notes = "Cloudflare Anti-Bot Challenge"
             elif engine.last_skipped_unpriced_count > 0:
@@ -660,7 +660,7 @@ async def run_all_scrapers(
 
 def _get_building_tech_note(building: BuildingTarget) -> str:
     """Provide descriptive metadata notes for the summary table."""
-    if building.sightmap_embed_id and building.scraper_engine in ("rentcafe", "bozzuto"):
+    if building.sightmap_embed_id and building.scraper_engine in ("rentcafe", "bozzuto", "custom"):
         return f"SightMap ({building.sightmap_embed_id})"
     if building.slug == "the-millennia":
         return "AppFolio Ingestion"

@@ -137,8 +137,9 @@
     "pet_policy": "Cats allowed (up to 2 cats)",
     "parking_monthly_fee": 260,
     "amenity_fee_annual": 700,
-    "website_url": "https://www.moderanewrochelle.com/floorplans",
-    "scraper_engine": "custom"
+    "website_url": "https://www.moderanewrochelle.com/new-rochelle-ny-apartments/modera-new-rochelle/2-bedroom-apartments/",
+    "scraper_engine": "custom",
+    "sightmap_embed_id": "8epmyyjep6d"
   },
   {
     "name": "Allen Modern Apartments",

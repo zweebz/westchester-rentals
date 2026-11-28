@@ -106,6 +106,7 @@ class RealPageEngine(BaseScraperEngine):
             pages = raw_payload.get("pages", [])
 
         seen_units: Dict[str, ScrapedUnitPayload] = {}
+        knock_api_verified = False
 
         async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=10.0) as client:
             # 1. Check for AppFolio listings (e.g. The Millennia via librettreg.appfolio.com)
@@ -117,9 +118,30 @@ class RealPageEngine(BaseScraperEngine):
                     if unit.bedrooms == 2:
                         seen_units[unit.unit_number] = unit
 
+            # 1b. Check for Knock Doorway widgets (e.g. The Illustrator -> doorway-api.knockrentals.com)
+            knock_checked_communities: Set[str] = set()
+            knock_checked_properties: Set[str] = set()
+
             for page in pages:
                 page_url = page.get("url") or self.building.website_url
                 body = page.get("body") or ""
+
+                if body and any(
+                    tok in body.lower()
+                    for tok in ("doorway.knck.io", "knockdoorway", "knockrentals.com")
+                ):
+                    knock_units, verified = await self._fetch_knock_doorway_units(
+                        client,
+                        body,
+                        page_url,
+                        checked_communities=knock_checked_communities,
+                        checked_properties=knock_checked_properties,
+                    )
+                    if verified:
+                        knock_api_verified = True
+                    for unit in knock_units:
+                        if unit.bedrooms == 2:
+                            seen_units[unit.unit_number] = unit
 
                 # 2. Check for SightMap widgets
                 if "sightmap.com" in body or "sightmap.com" in page_url:
@@ -153,7 +175,7 @@ class RealPageEngine(BaseScraperEngine):
                         seen_units[unit.unit_number] = unit
 
         # 5. Fallback to Playwright with asset blocking and accordion expansion if 0 units
-        if not seen_units and not self.last_sightmap_api_verified:
+        if not seen_units and not self.last_sightmap_api_verified and not knock_api_verified:
             logger.info(
                 "Static RealPage parsing found 0 units for %s; attempting Playwright render with asset blocking...",
                 self.building.name,
@@ -323,6 +345,228 @@ class RealPageEngine(BaseScraperEngine):
             logger.debug("Failed parsing AppFolio listings for %s: %s", property_group, exc)
 
         return results
+
+    async def _fetch_knock_doorway_units(
+        self,
+        client: httpx.AsyncClient,
+        html: str,
+        page_url: str,
+        checked_communities: Optional[Set[str]] = None,
+        checked_properties: Optional[Set[str]] = None,
+    ) -> tuple[List[ScrapedUnitPayload], bool]:
+        """
+        Discover and query Knock Doorway (`doorway-api.knockrentals.com`) live RealPage-synced
+        unit feeds embedded in property websites (e.g. The Illustrator).
+        """
+        results: List[ScrapedUnitPayload] = []
+        api_verified = False
+        seen_comm = checked_communities if checked_communities is not None else set()
+        seen_prop = checked_properties if checked_properties is not None else set()
+
+        def _extract_ids(text: str) -> tuple[List[str], List[str]]:
+            ws = r"(?:\s|\\[nrt])*"
+            q = r"\\?['\"]"
+            comm_ids = re.findall(
+                rf"knockDoorway\.init\({ws}{q}[^'\"\\]+{q}{ws},{ws}{q}community{q}{ws},{ws}{q}([a-fA-F0-9]{{8,32}}){q}",
+                text,
+            )
+            comm_ids.extend(
+                re.findall(
+                    r"doorway-api\.knockrentals\.com/v1/property/community/([a-fA-F0-9]{8,32})",
+                    text,
+                )
+            )
+            prop_ids = re.findall(
+                r"doorway-api\.knockrentals\.com/v1/property/(\d+)(?:/units)?\b",
+                text,
+            )
+            return list(dict.fromkeys(comm_ids)), list(dict.fromkeys(prop_ids))
+
+        community_ids, property_ids = _extract_ids(html)
+
+        # Next.js / SPA sites frequently keep `window.knockDoorway.init(...)` inside `_app-*.js`
+        if not community_ids and not property_ids:
+            soup = BeautifulSoup(html, "html.parser")
+            candidate_scripts: List[str] = []
+            for script_tag in soup.find_all("script", src=True):
+                src = str(script_tag["src"]).strip()
+                if not src:
+                    continue
+                lower_src = src.lower()
+                if any(
+                    hint in lower_src
+                    for hint in ("_app-", "/pages/_app", "knock", "doorway", "availability-")
+                ):
+                    full_src = urljoin(page_url, src)
+                    if full_src not in candidate_scripts:
+                        candidate_scripts.append(full_src)
+
+            for script_url in candidate_scripts[:5]:
+                try:
+                    sr = await client.get(script_url, timeout=10.0)
+                    if sr.status_code == 200 and sr.text:
+                        c_ids, p_ids = _extract_ids(sr.text)
+                        for cid in c_ids:
+                            if cid not in community_ids:
+                                community_ids.append(cid)
+                        for pid in p_ids:
+                            if pid not in property_ids:
+                                property_ids.append(pid)
+                        if community_ids or property_ids:
+                            break
+                except httpx.HTTPError as exc:
+                    logger.debug(
+                        "Failed fetching script %s for Knock discovery: %s",
+                        script_url,
+                        exc,
+                    )
+
+        property_meta: Dict[str, Dict[str, Optional[str]]] = {}
+
+        for cid in community_ids:
+            if cid in seen_comm:
+                continue
+            seen_comm.add(cid)
+            try:
+                resp = await client.get(
+                    f"https://doorway-api.knockrentals.com/v1/property/community/{cid}",
+                    timeout=10.0,
+                )
+                if resp.status_code != 200:
+                    continue
+                prop = (resp.json() or {}).get("property") or {}
+                pid = prop.get("id")
+                if pid is None:
+                    continue
+                pid_str = str(pid)
+                if pid_str not in property_ids:
+                    property_ids.append(pid_str)
+                leasing = (prop.get("data") or {}).get("leasing") or {}
+                special = (leasing.get("terms") or {}).get("leasingSpecial")
+                apply_link = (leasing.get("application") or {}).get("link")
+                property_meta[pid_str] = {
+                    "special": str(special).strip() if special else None,
+                    "apply_url": str(apply_link).strip() if apply_link else None,
+                }
+            except Exception as exc:
+                logger.debug("Failed Knock community lookup %s: %s", cid, exc)
+
+        for pid_str in property_ids:
+            if pid_str in seen_prop:
+                continue
+            seen_prop.add(pid_str)
+            try:
+                resp = await client.get(
+                    f"https://doorway-api.knockrentals.com/v1/property/{pid_str}/units",
+                    timeout=10.0,
+                )
+                if resp.status_code != 200:
+                    continue
+                payload = resp.json() or {}
+                units_data = payload.get("units_data") or {}
+                raw_units = units_data.get("units")
+                if not isinstance(raw_units, list):
+                    continue
+
+                api_verified = True
+                self.last_portal_verified = True
+
+                layouts_by_id: Dict[str, Dict[str, Any]] = {}
+                for layout in units_data.get("layouts") or []:
+                    if isinstance(layout, dict) and layout.get("id"):
+                        layouts_by_id[str(layout["id"])] = layout
+
+                meta = property_meta.get(pid_str, {})
+                direct_url = meta.get("apply_url") or self.building.website_url
+                concession_notes = meta.get("special")
+
+                for u in raw_units:
+                    if not isinstance(u, dict):
+                        continue
+                    if (
+                        u.get("deletedAt") is not None
+                        or u.get("hidden") is True
+                        or u.get("leased") is True
+                        or u.get("available") is False
+                    ):
+                        continue
+
+                    layout_obj = layouts_by_id.get(str(u.get("layoutId") or ""), {})
+                    beds_raw = (
+                        u.get("bedrooms")
+                        if u.get("bedrooms") is not None
+                        else layout_obj.get("bedrooms")
+                    )
+                    try:
+                        beds = int(float(beds_raw)) if beds_raw is not None else 0
+                    except (ValueError, TypeError):
+                        beds = 0
+                    if beds != 2:
+                        continue
+
+                    unit_num = sanitize_unit_number(u.get("name"))
+                    if not unit_num or unit_num == "unknown":
+                        continue
+
+                    rent = parse_currency(
+                        u.get("displayPrice")
+                        or u.get("price")
+                        or u.get("knockPrice")
+                    )
+                    if not is_valid_rent(rent):
+                        self.last_skipped_unpriced_count += 1
+                        logger.info(
+                            "Skipping unpriced/placeholder Knock unit for %s: unit=%s rent=%r",
+                            self.building.name,
+                            unit_num,
+                            rent,
+                        )
+                        continue
+
+                    baths_raw = (
+                        u.get("bathrooms")
+                        if u.get("bathrooms") is not None
+                        else layout_obj.get("bathrooms")
+                    )
+                    try:
+                        baths = float(baths_raw) if baths_raw is not None else 2.0
+                    except (ValueError, TypeError):
+                        baths = 2.0
+
+                    sqft_raw = u.get("area") or layout_obj.get("area")
+                    try:
+                        sqft = int(float(sqft_raw)) if sqft_raw else None
+                    except (ValueError, TypeError):
+                        sqft = None
+
+                    fp_name = u.get("layoutName") or layout_obj.get("name") or "2BR Layout"
+                    avail_date = parse_available_date(u.get("availableOn"))
+
+                    results.append(
+                        ScrapedUnitPayload(
+                            unit_number=unit_num,
+                            layout=format_layout_label(2, baths),
+                            bedrooms=2,
+                            bathrooms=baths,
+                            sqft=sqft,
+                            rent_monthly=rent,
+                            gross_rent=rent,
+                            net_effective_rent=rent,
+                            concession_notes=concession_notes,
+                            available_date=avail_date,
+                            floorplan_name=str(fp_name),
+                            direct_url=direct_url,
+                        )
+                    )
+            except Exception as exc:
+                logger.debug(
+                    "Failed parsing Knock Doorway units for %s (property=%s): %s",
+                    self.building.name,
+                    pid_str,
+                    exc,
+                )
+
+        return results, api_verified
 
     def _parse_realpage_scripts(
         self, soup: BeautifulSoup, page_url: str

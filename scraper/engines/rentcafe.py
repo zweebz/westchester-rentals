@@ -23,6 +23,7 @@ import httpx
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
+    detect_bot_block,
     format_layout_label,
     has_valid_portal_markup,
     is_valid_rent,
@@ -198,7 +199,12 @@ class RentCafeEngine(BaseScraperEngine):
                 "Static RentCafe parsing found 0 units for %s; attempting Playwright render with asset blocking...",
                 self.building.name,
             )
-            pw_units = await self._fetch_and_parse_playwright()
+            pw_target_url = (
+                pages[0].get("url")
+                if pages and isinstance(pages[0], dict) and pages[0].get("url")
+                else self.building.website_url
+            )
+            pw_units = await self._fetch_and_parse_playwright(target_url=pw_target_url)
             for unit in pw_units:
                 if unit.bedrooms == 2:
                     seen_units[unit.unit_number] = unit
@@ -212,9 +218,12 @@ class RentCafeEngine(BaseScraperEngine):
 
         return list(seen_units.values())
 
-    async def _fetch_and_parse_playwright(self) -> List[ScrapedUnitPayload]:
+    async def _fetch_and_parse_playwright(
+        self, target_url: Optional[str] = None
+    ) -> List[ScrapedUnitPayload]:
         """Render page using headless Playwright with asset blocking and accordion expansion."""
         results: List[ScrapedUnitPayload] = []
+        url_to_visit = target_url or self.building.website_url
         try:
             from playwright.async_api import async_playwright
             from scraper.engines import (
@@ -231,7 +240,7 @@ class RentCafeEngine(BaseScraperEngine):
                     page = await context.new_page()
                     await configure_playwright_asset_blocking(page)
                     await page.goto(
-                        self.building.website_url,
+                        url_to_visit,
                         wait_until="domcontentloaded",
                         timeout=15000,
                     )
@@ -241,14 +250,14 @@ class RentCafeEngine(BaseScraperEngine):
                     title = await page.title()
                     final_url = page.url
 
-                    if "just a moment..." in title.lower() or "challenge-platform" in content:
+                    if "just a moment..." in title.lower() or detect_bot_block(content):
                         self.last_bot_blocked = True
                         logger.warning(
                             "Cloudflare Turnstile anti-bot challenge detected for %s; automated headless access gated",
                             self.building.name,
                         )
                         raise RuntimeError(
-                            f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({self.building.website_url})"
+                            f"Cloudflare Anti-Bot Challenge gated on {self.building.name} ({url_to_visit})"
                         )
 
                     if has_valid_portal_markup(content):
@@ -443,6 +452,168 @@ class RentCafeEngine(BaseScraperEngine):
                 raw_script,
             ):
                 results.extend(self._parse_json_string(match.group(1), page_url))
+
+            # SecureCafe inline JS `var pageData = { ... floorplans: [ ... ] };`
+            if "pageData" in raw_script and "floorplans" in raw_script:
+                results.extend(self._parse_securecafe_pagedata(raw_script, page_url))
+
+        return results
+
+    def _parse_securecafe_pagedata(
+        self, raw_script: str, page_url: str
+    ) -> List[ScrapedUnitPayload]:
+        """
+        Parse SecureCafe/RentCafe inline JS `var pageData = { ... floorplans: [ ... ] };`.
+        Uses brace-balanced object extraction because JS object keys are unquoted.
+        """
+        if re.search(r"\b(?:disablePricing|UseCallForPricing)\s*:\s*true\b", raw_script):
+            return []
+
+        fp_start_match = re.search(
+            r"\bvar\s+pageData\s*=\s*\{[\s\S]*?\bfloorplans\s*:\s*\[",
+            raw_script,
+        )
+        if not fp_start_match:
+            return []
+
+        # Extract the top-level `[ ... ]` array for `floorplans` using bracket balancing
+        idx = fp_start_match.end() - 1  # points to '['
+        depth = 0
+        in_str: Optional[str] = None
+        escape = False
+        array_end = -1
+        for pos in range(idx, len(raw_script)):
+            ch = raw_script[pos]
+            if escape:
+                escape = False
+                continue
+            if in_str:
+                if ch == "\\":
+                    escape = True
+                elif ch == in_str:
+                    in_str = None
+                continue
+            if ch in ("'", '"'):
+                in_str = ch
+            elif ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    array_end = pos
+                    break
+
+        if array_end == -1:
+            return []
+
+        fp_array_src = raw_script[idx + 1 : array_end]
+
+        # Extract each top-level `{ ... }` object inside `floorplans`
+        obj_blocks: List[str] = []
+        depth = 0
+        in_str = None
+        escape = False
+        obj_start = -1
+        for pos, ch in enumerate(fp_array_src):
+            if escape:
+                escape = False
+                continue
+            if in_str:
+                if ch == "\\":
+                    escape = True
+                elif ch == in_str:
+                    in_str = None
+                continue
+            if ch in ("'", '"'):
+                in_str = ch
+            elif ch == "{":
+                if depth == 0:
+                    obj_start = pos
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0 and obj_start != -1:
+                    obj_blocks.append(fp_array_src[obj_start : pos + 1])
+                    obj_start = -1
+
+        results: List[ScrapedUnitPayload] = []
+        for block in obj_blocks:
+            beds_m = re.search(r"\bbeds\s*:\s*(\d+)", block)
+            if not beds_m or int(beds_m.group(1)) != 2:
+                continue
+
+            name_m = re.search(r'\bname\s*:\s*"([^"]+)"', block)
+            fp_name = name_m.group(1).strip() if name_m else None
+            if not fp_name:
+                continue
+            unit_num = sanitize_unit_number(fp_name)
+            if not unit_num or unit_num == "unknown":
+                continue
+
+            fully_occ_m = re.search(r"\bisFullyOccupied\s*:\s*(\d+)", block)
+            if fully_occ_m and int(fully_occ_m.group(1)) == 1:
+                continue
+
+            display_m = re.search(r'\bdisplay\s*:\s*"([^"]*)"', block)
+            display_val = (display_m.group(1) if display_m else "").strip().lower()
+            if display_val in {"call", "waitlist", "contact1", "contact2"}:
+                self.last_skipped_unpriced_count += 1
+                continue
+
+            baths_m = re.search(r"\bbaths\s*:\s*([0-9]+(?:\.[0-9]+)?)", block)
+            baths = float(baths_m.group(1)) if baths_m else 2.0
+
+            sqft_m = re.search(r'\bsqft\s*:\s*"?([0-9,]+)"?', block)
+            sqft: Optional[int] = None
+            if sqft_m:
+                try:
+                    sqft = int(sqft_m.group(1).replace(",", ""))
+                except ValueError:
+                    sqft = None
+
+            low_m = re.search(r"\blowPrice\s*:\s*([0-9]+(?:\.[0-9]+)?)", block)
+            tile_m = re.search(r'\btilePrice\s*:\s*"([^"]+)"', block)
+            rent = parse_currency(float(low_m.group(1))) if low_m else None
+            if not is_valid_rent(rent) and tile_m:
+                rent = parse_currency(tile_m.group(1))
+
+            if not is_valid_rent(rent):
+                self.last_skipped_unpriced_count += 1
+                logger.info(
+                    "Skipping unpriced/placeholder SecureCafe pageData floorplan for %s: unit=%s floorplan=%r rent=%r",
+                    self.building.name,
+                    unit_num,
+                    fp_name,
+                    rent,
+                )
+                continue
+
+            avail_m = re.search(r'\bavailableDate\s*:\s*"([^"]+)"', block)
+            avail_raw = avail_m.group(1) if avail_m else None
+
+            url_m = re.search(r'\bavailableUnitsURL\s*:\s*"([^"]+)"', block)
+            direct_url = page_url
+            if url_m:
+                raw_href = url_m.group(1)
+                href_match = re.search(r"https?://[^'\"\\]+", raw_href)
+                if href_match:
+                    direct_url = href_match.group(0)
+
+            results.append(
+                ScrapedUnitPayload(
+                    unit_number=unit_num,
+                    layout=format_layout_label(2, baths),
+                    bedrooms=2,
+                    bathrooms=baths,
+                    sqft=sqft,
+                    rent_monthly=rent,
+                    gross_rent=rent,
+                    net_effective_rent=rent,
+                    available_date=parse_available_date(avail_raw),
+                    floorplan_name=fp_name,
+                    direct_url=direct_url,
+                )
+            )
 
         return results
 

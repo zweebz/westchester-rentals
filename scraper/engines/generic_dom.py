@@ -20,7 +20,6 @@ from scraper.engines import (
     ScrapedUnitPayload,
     configure_playwright_asset_blocking,
     expand_2br_accordions,
-    fetch_sightmap_units,
     format_layout_label,
     is_valid_rent,
     parse_available_date,
@@ -136,14 +135,18 @@ class GenericDomEngine(BaseScraperEngine):
             body = raw_payload.get("body") or ""
             bot_blocked = raw_payload.get("bot_challenge_detected", False)
 
+        seen_units: Dict[str, ScrapedUnitPayload] = {}
+
         if bot_blocked:
             logger.warning(
-                "Building %s is gated by an anti-bot challenge (e.g. Cloudflare Turnstile). Skipping automated parse.",
+                "Building %s is gated by an anti-bot challenge (e.g. Cloudflare Turnstile). Checking SightMap fallback if configured.",
                 self.building.name,
             )
-            return []
-
-        seen_units: Dict[str, ScrapedUnitPayload] = {}
+            fallback_units = await self.fetch_configured_sightmap_fallback()
+            for unit in fallback_units:
+                if unit.bedrooms == 2:
+                    seen_units[unit.unit_number] = unit
+            return list(seen_units.values())
 
         if body:
             # 1. Custom parser for The Alary (e.g. '13r 2 bed 2 bath $4,400 Available')
@@ -204,7 +207,9 @@ class GenericDomEngine(BaseScraperEngine):
             # 4. Check for SightMap widgets
             if "sightmap.com" in body or "sightmap.com" in page_url:
                 async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=12.0) as client:
-                    sightmap_units = await fetch_sightmap_units(client, body or page_url, self.building.website_url)
+                    sightmap_units = await self.fetch_sightmap_with_tracking(
+                        client, body or page_url, self.building.website_url
+                    )
                     for unit in sightmap_units:
                         if unit.bedrooms == 2 and unit.unit_number not in seen_units:
                             seen_units[unit.unit_number] = unit
@@ -255,6 +260,12 @@ class GenericDomEngine(BaseScraperEngine):
                     available_date=parse_available_date(text),
                     direct_url=page_url,
                 )
+
+        if not seen_units and not self.last_sightmap_api_verified:
+            fallback_units = await self.fetch_configured_sightmap_fallback()
+            for unit in fallback_units:
+                if unit.bedrooms == 2:
+                    seen_units[unit.unit_number] = unit
 
         if not seen_units and not bot_blocked:
             logger.warning(

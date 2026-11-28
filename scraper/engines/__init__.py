@@ -38,20 +38,21 @@ _BOT_BLOCK_TOKENS = (
 )
 
 _PORTAL_MARKUP_TOKENS = (
-    "floor plan",
-    "floorplan",
-    "bedroom",
-    "availability",
-    "available units",
     "availunitrow",
-    "sightmap",
+    "sightmap.com/embed/",
     "appfolio",
     "rentcafe",
     "realpage",
     "fp-card",
+    "floorplan-card",
     "unit-card",
-    "apartments",
-    "leasing",
+    "unit-row",
+    "avail-unit-row",
+    "getfloorplandetails",
+    "spaces.initialdata",
+    "jd-fp-selector",
+    "listing-item",
+    "bozzuto-unit",
 )
 
 
@@ -395,17 +396,20 @@ def get_firestore_client(
 
 
 _SIGHTMAP_UNIT_CACHE: Dict[str, List[ScrapedUnitPayload]] = {}
+_SIGHTMAP_UNPRICED_CACHE: Dict[str, int] = {}
 
 
 def clear_sightmap_cache() -> None:
     """Clear the in-memory SightMap unit cache for a new scraper run."""
     _SIGHTMAP_UNIT_CACHE.clear()
+    _SIGHTMAP_UNPRICED_CACHE.clear()
 
 
 async def fetch_sightmap_units(
     client: Any,
     html_or_url: str,
     default_url: str,
+    stats: Optional[Dict[str, Any]] = None,
 ) -> List[ScrapedUnitPayload]:
     """
     Extract live 2BR units from an Engrain SightMap embed URL or page content.
@@ -418,7 +422,9 @@ async def fetch_sightmap_units(
     # Check if html_or_url is itself a direct sightmap embed URL
     direct_match = re.search(r"sightmap\.com/embed/([a-zA-Z0-9]+)", html_or_url)
     if direct_match:
-        embed_ids.append(direct_match.group(1))
+        eid = direct_match.group(1)
+        if len(eid) >= 6 and eid.lower() not in {"api", "embed"}:
+            embed_ids.append(eid)
 
     # Regex handling both iframe src, script tag patterns, and escaped JSON strings:
     # e.g.: <iframe src="https://sightmap.com/embed/8ywk5r56wlx
@@ -429,6 +435,8 @@ async def fetch_sightmap_units(
         r"https?:[\\/]+sightmap\.com[\\/]+embed[\\/]+([a-zA-Z0-9]+)", html_or_url
     )
     for eid in found_ids:
+        if len(eid) < 6 or eid.lower() in {"api", "embed"}:
+            continue
         if eid not in embed_ids:
             embed_ids.append(eid)
 
@@ -441,11 +449,15 @@ async def fetch_sightmap_units(
                 embed_id,
                 len(_SIGHTMAP_UNIT_CACHE[embed_id]),
             )
+            if stats is not None:
+                stats["api_verified"] = True
+                stats["unpriced_skipped"] = stats.get("unpriced_skipped", 0) + _SIGHTMAP_UNPRICED_CACHE.get(embed_id, 0)
             for u in _SIGHTMAP_UNIT_CACHE[embed_id]:
                 results.append(u.model_copy())
             continue
 
         embed_units: List[ScrapedUnitPayload] = []
+        embed_unpriced = 0
         embed_url = f"https://sightmap.com/embed/{embed_id}"
         try:
             r = await client.get(embed_url, timeout=12.0)
@@ -464,6 +476,9 @@ async def fetch_sightmap_units(
                 continue
 
             data = r_api.json().get("data", {})
+            if isinstance(data, dict) and isinstance(data.get("units"), list):
+                if stats is not None:
+                    stats["api_verified"] = True
             fps: Dict[Any, Dict[str, Any]] = {}
             for fp in data.get("floor_plans", []):
                 raw_name = fp.get("name", "")
@@ -503,6 +518,7 @@ async def fetch_sightmap_units(
 
                 rent = parse_currency(u.get("price"))
                 if not is_valid_rent(rent):
+                    embed_unpriced += 1
                     logger.info(
                         "Skipping unpriced/placeholder SightMap unit %s (floorplan=%r, raw_price=%r)",
                         unit_num,
@@ -536,7 +552,10 @@ async def fetch_sightmap_units(
                 embed_units.append(unit_payload)
                 results.append(unit_payload)
 
+            if stats is not None:
+                stats["unpriced_skipped"] = stats.get("unpriced_skipped", 0) + embed_unpriced
             _SIGHTMAP_UNIT_CACHE[embed_id] = list(embed_units)
+            _SIGHTMAP_UNPRICED_CACHE[embed_id] = embed_unpriced
 
         except Exception as exc:
             logger.debug("Failed parsing SightMap embed %s: %s", embed_id, exc)
@@ -602,6 +621,7 @@ class BaseScraperEngine(ABC):
         self._db: Any = None
         self.last_bot_blocked: bool = False
         self.last_portal_verified: bool = False
+        self.last_sightmap_api_verified: bool = False
         self.last_skipped_unpriced_count: int = 0
 
     @property
@@ -768,6 +788,59 @@ class BaseScraperEngine(ABC):
             upserted_count += 1
         return upserted_count
 
+    async def fetch_sightmap_with_tracking(
+        self,
+        client: Any,
+        html_or_url: str,
+        default_url: Optional[str] = None,
+    ) -> List[ScrapedUnitPayload]:
+        """Fetch SightMap units while updating portal verification and skipped-unpriced telemetry."""
+        stats: Dict[str, Any] = {"api_verified": False, "unpriced_skipped": 0}
+        units = await fetch_sightmap_units(
+            client,
+            html_or_url,
+            default_url or self.building.website_url,
+            stats=stats,
+        )
+        if stats.get("api_verified"):
+            self.last_sightmap_api_verified = True
+            self.last_portal_verified = True
+        self.last_skipped_unpriced_count += int(stats.get("unpriced_skipped") or 0)
+        return units
+
+    async def fetch_configured_sightmap_fallback(
+        self,
+        client: Optional[Any] = None,
+    ) -> List[ScrapedUnitPayload]:
+        """
+        Query the building's configured `sightmap_embed_id` directly when the
+        property website strips/blocks SightMap embeds (e.g. datacenter IP WAF).
+        """
+        embed_id = getattr(self.building, "sightmap_embed_id", None)
+        if not embed_id:
+            return []
+
+        embed_url = f"https://sightmap.com/embed/{embed_id}"
+        logger.info(
+            "Trying configured SightMap fallback (%s) for %s",
+            embed_id,
+            self.building.name,
+        )
+        if client is not None:
+            return await self.fetch_sightmap_with_tracking(
+                client, embed_url, self.building.website_url
+            )
+
+        import httpx
+        from scraper.engines.rentcafe import DEFAULT_HEADERS
+
+        async with httpx.AsyncClient(
+            headers=DEFAULT_HEADERS, follow_redirects=True, timeout=12.0
+        ) as owned_client:
+            return await self.fetch_sightmap_with_tracking(
+                owned_client, embed_url, self.building.website_url
+            )
+
     async def scrape(self) -> List[ScrapedUnitPayload]:
         """Execute fetch -> parse -> 2BR & valid-price filter pipeline without writing to Firestore."""
         logger.info(
@@ -778,6 +851,7 @@ class BaseScraperEngine(ABC):
         )
         self.last_bot_blocked = False
         self.last_portal_verified = False
+        self.last_sightmap_api_verified = False
         self.last_skipped_unpriced_count = 0
 
         raw_payload = await self.fetch_raw()
@@ -803,6 +877,16 @@ class BaseScraperEngine(ABC):
             filtered.append(u)
 
         self.last_skipped_unpriced_count += skipped_unpriced
+
+        # Guard SightMap-backed buildings: never treat a stripped property shell as a
+        # verified 0-unit response unless the SightMap API itself returned HTTP 200 data.
+        if (
+            getattr(self.building, "sightmap_embed_id", None)
+            and not self.last_sightmap_api_verified
+            and not filtered
+            and self.last_skipped_unpriced_count == 0
+        ):
+            self.last_portal_verified = False
 
         logger.info(
             "Scraped %d total units (%d priced 2BR units, %d unpriced/placeholder skipped) for %s",

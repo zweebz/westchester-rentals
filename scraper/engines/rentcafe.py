@@ -23,7 +23,6 @@ import httpx
 from scraper.engines import (
     BaseScraperEngine,
     ScrapedUnitPayload,
-    fetch_sightmap_units,
     format_layout_label,
     has_valid_portal_markup,
     is_valid_rent,
@@ -157,7 +156,9 @@ class RentCafeEngine(BaseScraperEngine):
 
                 # 1. Check for embedded or direct SightMap widgets (e.g. 360 Huguenot, Stella, The Continuum)
                 if "sightmap.com" in body or "sightmap.com" in page_url:
-                    sightmap_units = await fetch_sightmap_units(client, body or page_url, self.building.website_url)
+                    sightmap_units = await self.fetch_sightmap_with_tracking(
+                        client, body or page_url, self.building.website_url
+                    )
                     for unit in sightmap_units:
                         if unit.bedrooms == 2:
                             seen_units[unit.unit_number] = unit
@@ -184,8 +185,15 @@ class RentCafeEngine(BaseScraperEngine):
                     if unit.bedrooms == 2 and unit.unit_number not in seen_units:
                         seen_units[unit.unit_number] = unit
 
-        # 4. If static parsing yielded 0 units, execute Playwright fallback with asset blocking
-        if not seen_units:
+            # 3b. Direct SightMap fallback if property site stripped/blocked the embed (e.g. datacenter IP WAF)
+            if not seen_units and not self.last_sightmap_api_verified:
+                fallback_units = await self.fetch_configured_sightmap_fallback(client)
+                for unit in fallback_units:
+                    if unit.bedrooms == 2:
+                        seen_units[unit.unit_number] = unit
+
+        # 4. If static parsing yielded 0 units (and SightMap API wasn't already verified empty), execute Playwright fallback
+        if not seen_units and not self.last_sightmap_api_verified:
             logger.info(
                 "Static RentCafe parsing found 0 units for %s; attempting Playwright render with asset blocking...",
                 self.building.name,
@@ -250,7 +258,7 @@ class RentCafeEngine(BaseScraperEngine):
                     async with httpx.AsyncClient(
                         headers=DEFAULT_HEADERS, timeout=12.0
                     ) as client:
-                        sightmap_units = await fetch_sightmap_units(
+                        sightmap_units = await self.fetch_sightmap_with_tracking(
                             client, content, final_url
                         )
                         for u in sightmap_units:

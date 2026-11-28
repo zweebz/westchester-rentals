@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 import json
 from pathlib import Path
-from typing import Dict, List, Literal
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel
 
@@ -74,6 +74,7 @@ class BuildingTarget:
     pet_policy: str = "Cats allowed (up to 2 cats)"
     parking_monthly_fee: float | None = None
     amenity_fee_annual: float | None = None
+    sightmap_embed_id: Optional[str] = None
 
 
 SEARCH_CRITERIA = SearchCriteria()
@@ -123,6 +124,7 @@ class _BuildingRecord(BaseModel):
     pet_policy: str = "Cats allowed (up to 2 cats)"
     parking_monthly_fee: float | None = None
     amenity_fee_annual: float | None = None
+    sightmap_embed_id: Optional[str] = None
 
 
 def load_target_buildings(

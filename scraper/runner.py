@@ -660,16 +660,8 @@ async def run_all_scrapers(
 
 def _get_building_tech_note(building: BuildingTarget) -> str:
     """Provide descriptive metadata notes for the summary table."""
-    sightmap_map = {
-        "360-huguenot": "SightMap (l8xvr3d5vjk)",
-        "stella-new-rochelle": "SightMap (8ywk5r56wlx)",
-        "one-clinton-park": "SightMap (8ywkllr9vlx)",
-        "two-clinton-park": "SightMap (5evekk5nvqo)",
-        "3thirty3": "SightMap (r5v5xyj5pny)",
-        "encore-new-rochelle": "SightMap (y8pxkl6jv19)",
-    }
-    if building.slug in sightmap_map:
-        return sightmap_map[building.slug]
+    if building.sightmap_embed_id and building.scraper_engine in ("rentcafe", "bozzuto"):
+        return f"SightMap ({building.sightmap_embed_id})"
     if building.slug == "the-millennia":
         return "AppFolio Ingestion"
     if building.slug == "the-alary":

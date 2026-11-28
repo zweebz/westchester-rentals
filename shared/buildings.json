@@ -12,7 +12,8 @@
     "parking_monthly_fee": 250,
     "amenity_fee_annual": 600,
     "website_url": "https://360huguenot.com/floorplans/",
-    "scraper_engine": "rentcafe"
+    "scraper_engine": "rentcafe",
+    "sightmap_embed_id": "l8xvr3d5vjk"
   },
   {
     "name": "The Millennia",
@@ -42,7 +43,8 @@
     "parking_monthly_fee": 275,
     "amenity_fee_annual": 750,
     "website_url": "https://www.rentstella.com/sightmap/",
-    "scraper_engine": "rentcafe"
+    "scraper_engine": "rentcafe",
+    "sightmap_embed_id": "8ywk5r56wlx"
   },
   {
     "name": "One Clinton Park",
@@ -57,7 +59,8 @@
     "parking_monthly_fee": 275,
     "amenity_fee_annual": 750,
     "website_url": "https://www.one.clintonpark.com/floor-plans/",
-    "scraper_engine": "bozzuto"
+    "scraper_engine": "bozzuto",
+    "sightmap_embed_id": "8ywkllr9vlx"
   },
   {
     "name": "Two Clinton Park",
@@ -72,7 +75,8 @@
     "parking_monthly_fee": 275,
     "amenity_fee_annual": 750,
     "website_url": "https://www.two.clintonpark.com/floor-plans/",
-    "scraper_engine": "bozzuto"
+    "scraper_engine": "bozzuto",
+    "sightmap_embed_id": "5evekk5nvqo"
   },
   {
     "name": "3THIRTY3",
@@ -87,7 +91,8 @@
     "parking_monthly_fee": 250,
     "amenity_fee_annual": 650,
     "website_url": "https://www.3thirty3apts.com/floorplans",
-    "scraper_engine": "rentcafe"
+    "scraper_engine": "rentcafe",
+    "sightmap_embed_id": "r5v5xyj5pny"
   },
   {
     "name": "Encore",
@@ -102,7 +107,8 @@
     "parking_monthly_fee": 250,
     "amenity_fee_annual": 650,
     "website_url": "https://www.encore325.com/floorplans",
-    "scraper_engine": "rentcafe"
+    "scraper_engine": "rentcafe",
+    "sightmap_embed_id": "y8pxkl6jv19"
   },
   {
     "name": "The Alary",
@@ -252,7 +258,8 @@
     "parking_monthly_fee": 260,
     "amenity_fee_annual": 700,
     "website_url": "https://continuumwhiteplains.com/floorplans/",
-    "scraper_engine": "rentcafe"
+    "scraper_engine": "rentcafe",
+    "sightmap_embed_id": "yjp2dqyzvxl"
   },
   {
     "name": "25 North Lex",
@@ -267,7 +274,8 @@
     "parking_monthly_fee": 275,
     "amenity_fee_annual": 750,
     "website_url": "https://25northlex.com/apartments/",
-    "scraper_engine": "custom"
+    "scraper_engine": "custom",
+    "sightmap_embed_id": "d7p1qm68wkx"
   },
   {
     "name": "Sawyer Place",
@@ -282,7 +290,8 @@
     "parking_monthly_fee": 200,
     "amenity_fee_annual": 500,
     "website_url": "https://www.sawyerplaceny.com/floor-plans",
-    "scraper_engine": "rentcafe"
+    "scraper_engine": "rentcafe",
+    "sightmap_embed_id": "40vl6682vle"
   },
   {
     "name": "Avalon Harrison",
@@ -327,7 +336,8 @@
     "parking_monthly_fee": 250,
     "amenity_fee_annual": 1260,
     "website_url": "https://theleafnewrochelle.com/floorplans/",
-    "scraper_engine": "realpage"
+    "scraper_engine": "realpage",
+    "sightmap_embed_id": "9zw4n0z6v87"
   },
   {
     "name": "Shanti Tower",

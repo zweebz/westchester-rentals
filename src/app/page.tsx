@@ -10,9 +10,11 @@ import {
   Columns2,
   Layers,
   LayoutGrid,
+  LogOut,
   Map as MapIcon,
   X,
 } from "lucide-react";
+import { useAuth } from "@/components/AuthGate";
 import { BaselineApartmentBanner } from "@/components/BaselineApartmentBanner";
 import { BuildingGrid } from "@/components/BuildingGrid";
 import { FilterBar } from "@/components/FilterBar";
@@ -62,6 +64,7 @@ function isPricedOrBaselineUnit(unit: Unit): boolean {
 }
 
 export default function HomePage() {
+  const { user, displayName, signOut } = useAuth();
   const [buildings, setBuildings] = useState<Building[]>(SEED_BUILDINGS);
   const [units, setUnits] = useState<Unit[]>(() =>
     SEED_UNITS.filter(isPricedOrBaselineUnit)
@@ -361,11 +364,26 @@ export default function HomePage() {
       {/* Header Banner */}
       <header className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-8 shadow-xl backdrop-blur">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
               Westchester Luxury 2BR Tracker
             </h1>
             <ImasFeedbackModal />
+            {user && (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-300">
+                <span>
+                  Signed in as <strong className="text-white">{displayName}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-700 hover:text-white cursor-pointer"
+                >
+                  <LogOut className="h-3 w-3" />
+                  Sign out
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">

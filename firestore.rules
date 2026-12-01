@@ -9,13 +9,14 @@ rules_version = '2';
 //     the Firebase Admin SDK (`scraper/serviceAccountKey.json`), which
 //     bypasses client-side Firestore Security Rules for all ingestion,
 //     creation, price-history updates, and deletion operations.
-//   - Client dashboard (Next.js static export on GitHub Pages) currently
-//     has NO Firebase Authentication configured. It requires read access
-//     to `/buildings` and `/units` (non-PII apartment listings) and narrow
-//     field-level update access for favorites and dual tour evaluations.
-//   - Recommendation: If Zach & Ima later want to lock down client writes
-//     to only their two accounts, enable Firebase Authentication (e.g.,
-//     Google Sign-In) and gate `allow update` with `isAuthorizedReviewer()`.
+//   - Client dashboard (Next.js static export on GitHub Pages) enforces
+//     Firebase Authentication (Google Sign-In) strictly restricted to
+//     Zach (zachary.zweibel@gmail.com) and Ima (iottoduring@gmail.com) with
+//     verified emails (`email_verified == true`) for ALL client reads and
+//     writes across `/buildings`, `/units`, and `/feedback`.
+//   - Authenticated reviewers receive read access to `/buildings` and `/units`,
+//     narrow field-level update access for building favorites and dual tour
+//     evaluations, and write-only create access for `/feedback`.
 //
 // Collection: buildings
 // Document ID: {buildingId} (building slug, e.g. "360-huguenot")
@@ -62,18 +63,20 @@ service cloud.firestore {
     // Helper Functions
     // ===============================================================
 
-    // Placeholder auth helpers for future Firebase Auth lockdown:
-    // function isAuthenticated() {
-    //   return request.auth != null;
-    // }
-    // function isAuthorizedReviewer() {
-    //   return isAuthenticated() &&
-    //     request.auth.token.email_verified == true &&
-    //     request.auth.token.email in [
-    //       'zachary.zweibel@gmail.com',
-    //       'iottoduring@gmail.com'
-    //     ];
-    // }
+    // Verify user is signed in via Firebase Auth with a verified email
+    function isAuthenticated() {
+      return request.auth != null &&
+             request.auth.token.email_verified == true;
+    }
+
+    // Restrict all client access strictly to Zach and Ima
+    function isAuthorizedReviewer() {
+      return isAuthenticated() &&
+             request.auth.token.email in [
+               'zachary.zweibel@gmail.com',
+               'iottoduring@gmail.com'
+             ];
+    }
 
     function isValidTimestampString(val) {
       return val is string && val.size() > 0 && val.size() <= 64;
@@ -280,23 +283,26 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Luxury apartment buildings (created/updated/deleted by Admin SDK)
+    // Luxury apartment buildings (created/updated/deleted by Admin SDK;
+    // client reads & favorite toggles restricted to Zach & Ima via Google Auth)
     match /buildings/{buildingId} {
-      allow read: if true;
+      allow read: if isAuthorizedReviewer();
       allow create, delete: if false;
-      allow update: if isValidBuildingFavoriteUpdate();
+      allow update: if isAuthorizedReviewer() && isValidBuildingFavoriteUpdate();
     }
 
-    // Active & historical 2BR units (created/updated/deleted by Admin SDK)
+    // Active & historical 2BR units (created/updated/deleted by Admin SDK;
+    // client reads & evaluation updates restricted to Zach & Ima via Google Auth)
     match /units/{unitId} {
-      allow read: if true;
+      allow read: if isAuthorizedReviewer();
       allow create, delete: if false;
-      allow update: if isValidUnitEvaluationUpdate();
+      allow update: if isAuthorizedReviewer() && isValidUnitEvaluationUpdate();
     }
 
-    // "Ima's Feedback" submissions (write-only from client; read/emailed by Admin SDK)
+    // "Ima's Feedback" submissions (write-only for Zach & Ima via Google Auth;
+    // read/emailed by Admin SDK)
     match /feedback/{feedbackId} {
-      allow create: if isValidFeedback(request.resource.data);
+      allow create: if isAuthorizedReviewer() && isValidFeedback(request.resource.data);
       allow read, update, delete: if false;
     }
 

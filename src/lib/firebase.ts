@@ -1,4 +1,5 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
+import { getAuth, type Auth } from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
 
 const firebaseConfig = {
@@ -16,18 +17,21 @@ const isFirebaseConfigured = Boolean(
 );
 
 let app: FirebaseApp | null = null;
+let auth: Auth | null = null;
 let db: Firestore | null = null;
 
 if (isFirebaseConfigured) {
   try {
     app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+    auth = getAuth(app);
     db = getFirestore(app);
   } catch (error) {
     console.warn("Firebase initialization fallback triggered:", error);
     app = null;
+    auth = null;
     db = null;
   }
 }
 
-export { app, db, isFirebaseConfigured };
+export { app, auth, db, isFirebaseConfigured };
 

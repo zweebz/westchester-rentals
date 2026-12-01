@@ -21,6 +21,7 @@ import {
   TrainFront,
   UserCheck,
 } from "lucide-react";
+import { useAuth } from "@/components/AuthGate";
 import { SEED_BUILDINGS, SEED_UNITS } from "@/data/seed-buildings";
 import { getMunicipalityTheme } from "@/lib/colors";
 import { db } from "@/lib/firebase";
@@ -48,11 +49,12 @@ interface TourWalkthroughClientProps {
 }
 
 export function TourWalkthroughClient({ unitId }: TourWalkthroughClientProps) {
+  const { reviewerKey } = useAuth();
   const [unit, setUnit] = useState<Unit | null>(() => {
     return SEED_UNITS.find((u) => u.id === unitId) ?? null;
   });
   const [building, setBuilding] = useState<Building | null>(null);
-  const [activeReviewer, setActiveReviewer] = useState<ReviewerKey>("zach");
+  const [activeReviewer, setActiveReviewer] = useState<ReviewerKey>(reviewerKey);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [expandedPillar, setExpandedPillar] = useState<PillarKey | null>(null);
 

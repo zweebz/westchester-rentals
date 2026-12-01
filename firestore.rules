@@ -1,0 +1,251 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Westchester Rentals (westchester-rentals)
+// ===============================================================
+//
+// Access Architecture:
+//   - Backend scraper (Python / GitHub Actions) and seeding scripts use
+//     the Firebase Admin SDK (`scraper/serviceAccountKey.json`), which
+//     bypasses client-side Firestore Security Rules for all ingestion,
+//     creation, price-history updates, and deletion operations.
+//   - Client dashboard (Next.js static export on GitHub Pages) currently
+//     has NO Firebase Authentication configured. It requires read access
+//     to `/buildings` and `/units` (non-PII apartment listings) and narrow
+//     field-level update access for favorites and dual tour evaluations.
+//   - Recommendation: If Zach & Ima later want to lock down client writes
+//     to only their two accounts, enable Firebase Authentication (e.g.,
+//     Google Sign-In) and gate `allow update` with `isAuthorizedReviewer()`.
+//
+// Collection: buildings
+// Document ID: {buildingId} (building slug, e.g. "360-huguenot")
+// Fields:
+//   - slug, name, address, city, station, line, walk_time_minutes,
+//     peak_commute_minutes, pet_policy, parking_monthly_fee,
+//     amenity_fee_annual, website_url, scraper_engine, google_*,
+//     commute_*, station_walk_*, latitude, longitude, has_street_view,
+//     is_baseline (all immutable from client; managed by Admin SDK)
+//   - is_favorite: bool (optional, client-mutable toggle)
+//
+// Collection: units
+// Document ID: {unitId} ("{building_slug}_{unit_number}", e.g. "360-huguenot_4B")
+// Fields:
+//   - id, building_slug, unit_number, layout, bedrooms, bathrooms, sqft,
+//     rent_monthly, gross_rent, net_effective_rent, concession_notes,
+//     available_date, floorplan_name, is_active, is_baseline, direct_url,
+//     first_seen_at, last_scraped_at, last_seen_at, price_history
+//     (all immutable from client; managed by Admin SDK)
+//   - dualEvaluation: map (optional, client-mutable 100-pt rubric & consensus)
+//   - evaluations: map (optional, client-mutable { zach?, ima? } quick reviews)
+//   - last_reviewed_at: string <= 64 chars (optional, ISO UTC timestamp)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Placeholder auth helpers for future Firebase Auth lockdown:
+    // function isAuthenticated() {
+    //   return request.auth != null;
+    // }
+    // function isAuthorizedReviewer() {
+    //   return isAuthenticated() &&
+    //     request.auth.token.email_verified == true &&
+    //     request.auth.token.email in [
+    //       'zachary.zweibel@gmail.com',
+    //       'iottoduring@gmail.com'
+    //     ];
+    // }
+
+    function isValidTimestampString(val) {
+      return val is string && val.size() > 0 && val.size() <= 64;
+    }
+
+    function isOptionalTimestampString(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= 64);
+    }
+
+    function isOptionalBoundedString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidVetoKeys(keys) {
+      return keys is list &&
+             keys.size() <= 5 &&
+             keys.hasOnly([
+               'pet_policy',
+               'budget_cap',
+               'acoustic_leakage',
+               'laundry_deficiency',
+               'primary_bedroom_dimension'
+             ]);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidBuildingFavoriteUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return affected.hasOnly(['is_favorite']) &&
+             'is_favorite' in request.resource.data &&
+             request.resource.data.is_favorite is bool;
+    }
+
+    function isValidScoringBreakdown(b) {
+      return b is map &&
+             b.keys().hasOnly([
+               'commute',
+               'layout',
+               'environmental',
+               'financial',
+               'operations',
+               'notes',
+               'vetoTriggered',
+               'vetoReason',
+               'vetoKeys',
+               'updated_at'
+             ]) &&
+             b.keys().hasAll([
+               'commute',
+               'layout',
+               'environmental',
+               'financial',
+               'operations'
+             ]) &&
+             b.commute is number && b.commute >= 0 && b.commute <= 25 &&
+             b.layout is number && b.layout >= 0 && b.layout <= 25 &&
+             b.environmental is number && b.environmental >= 0 && b.environmental <= 20 &&
+             b.financial is number && b.financial >= 0 && b.financial <= 15 &&
+             b.operations is number && b.operations >= 0 && b.operations <= 15 &&
+             isOptionalBoundedString(b, 'notes', 2000) &&
+             (!('vetoTriggered' in b) || b.vetoTriggered is bool) &&
+             isOptionalBoundedString(b, 'vetoReason', 500) &&
+             (!('vetoKeys' in b) || isValidVetoKeys(b.vetoKeys)) &&
+             isOptionalTimestampString(b, 'updated_at');
+    }
+
+    function isValidDualEvaluation(evalData) {
+      return evalData is map &&
+             evalData.keys().hasOnly([
+               'reviewer1',
+               'reviewer2',
+               'status',
+               'pendingReviewer',
+               'compositeScore',
+               'divergenceDelta',
+               'tier',
+               'vetoTriggered',
+               'vetoReason',
+               'vetoKeys',
+               'updated_at'
+             ]) &&
+             evalData.keys().hasAll([
+               'reviewer1',
+               'reviewer2',
+               'status',
+               'tier'
+             ]) &&
+             isValidScoringBreakdown(evalData.reviewer1) &&
+             isValidScoringBreakdown(evalData.reviewer2) &&
+             evalData.status in [
+               'not_started',
+               'single_completed',
+               'consensus_ready'
+             ] &&
+             evalData.tier in [
+               'Top Contender',
+               'Solid Backup',
+               'Split Decision',
+               'Archived',
+               'Pending Review'
+             ] &&
+             (!('pendingReviewer' in evalData) ||
+               evalData.pendingReviewer == null ||
+               evalData.pendingReviewer in ['Zach', 'Ima']) &&
+             (!('compositeScore' in evalData) ||
+               evalData.compositeScore == null ||
+               (evalData.compositeScore is number &&
+                 evalData.compositeScore >= 0 &&
+                 evalData.compositeScore <= 100)) &&
+             (!('divergenceDelta' in evalData) ||
+               evalData.divergenceDelta == null ||
+               (evalData.divergenceDelta is number &&
+                 evalData.divergenceDelta >= 0 &&
+                 evalData.divergenceDelta <= 100)) &&
+             (!('vetoTriggered' in evalData) || evalData.vetoTriggered is bool) &&
+             isOptionalBoundedString(evalData, 'vetoReason', 500) &&
+             (!('vetoKeys' in evalData) || isValidVetoKeys(evalData.vetoKeys)) &&
+             isOptionalTimestampString(evalData, 'updated_at');
+    }
+
+    function isValidReviewerEvaluation(rev) {
+      return rev is map &&
+             rev.keys().hasOnly(['rating', 'status', 'notes', 'updated_at']) &&
+             rev.keys().hasAll(['rating', 'status', 'notes', 'updated_at']) &&
+             rev.rating is number && rev.rating >= 0 && rev.rating <= 5 &&
+             rev.status in [
+               'Shortlist',
+               'Tour Requested',
+               'Toured',
+               'Applied',
+               'Rejected'
+             ] &&
+             rev.notes is string && rev.notes.size() <= 2000 &&
+             rev.updated_at is string && rev.updated_at.size() <= 64;
+    }
+
+    function isValidEvaluationsMap(evals) {
+      return evals is map &&
+             evals.keys().hasOnly(['zach', 'ima']) &&
+             (!('zach' in evals) || isValidReviewerEvaluation(evals.zach)) &&
+             (!('ima' in evals) || isValidReviewerEvaluation(evals.ima));
+    }
+
+    function isValidUnitEvaluationUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return affected.size() > 0 &&
+             affected.hasOnly(['dualEvaluation', 'evaluations', 'last_reviewed_at']) &&
+             (!affected.hasAny(['dualEvaluation']) ||
+               ('dualEvaluation' in request.resource.data &&
+                 isValidDualEvaluation(request.resource.data.dualEvaluation))) &&
+             (!affected.hasAny(['evaluations']) ||
+               ('evaluations' in request.resource.data &&
+                 isValidEvaluationsMap(request.resource.data.evaluations))) &&
+             (!affected.hasAny(['last_reviewed_at']) ||
+               ('last_reviewed_at' in request.resource.data &&
+                 isValidTimestampString(request.resource.data.last_reviewed_at)));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Luxury apartment buildings (created/updated/deleted by Admin SDK)
+    match /buildings/{buildingId} {
+      allow read: if true;
+      allow create, delete: if false;
+      allow update: if isValidBuildingFavoriteUpdate();
+    }
+
+    // Active & historical 2BR units (created/updated/deleted by Admin SDK)
+    match /units/{unitId} {
+      allow read: if true;
+      allow create, delete: if false;
+      allow update: if isValidUnitEvaluationUpdate();
+    }
+
+    // Default deny-all for any unmatched collections or subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -505,7 +505,7 @@ export function UnitCard({
         {/* Dedicated Mobile Tour Walkthrough Action Button */}
         <div className="mt-3">
           <Link
-            href={`/tour/${unit.id}`}
+            href={`/tour?unitId=${encodeURIComponent(unit.id)}`}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-sky-500/60 hover:bg-sky-600/20 hover:text-white"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />

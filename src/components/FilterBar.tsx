@@ -1,12 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import {
   Building2,
   CalendarCheck2,
+  ChevronDown,
+  ChevronUp,
   Footprints,
   Home,
   MapPin,
   RotateCcw,
+  SlidersHorizontal,
   Star,
   TrainFront,
 } from "lucide-react";
@@ -59,6 +63,17 @@ export function FilterBar({
   totalUnits,
   filteredUnitsCount,
 }: FilterBarProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const activeFilterCount =
+    filters.cities.length +
+    filters.buildingSlugs.length +
+    (filters.line !== "ALL" ? 1 : 0) +
+    (filters.maxWalkMinutes < DEFAULT_MAX_WALK_MINUTES ? 1 : 0) +
+    (filters.aprilWindowOnly ? 1 : 0) +
+    (filters.favoritesOnly ? 1 : 0) +
+    (!filters.showBaseline ? 1 : 0);
+
   const toggleCity = (city: WestchesterCity) => {
     const exists = filters.cities.includes(city);
     const nextCities = exists
@@ -129,26 +144,50 @@ export function FilterBar({
   };
 
   return (
-    <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-6 shadow-lg backdrop-blur">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Search &amp; Commute Filters
-          </h2>
-          <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs text-slate-300">
-            Showing{" "}
-            <strong className="text-white">{filteredBuildingsCount}</strong>/
-            {totalBuildings} buildings &bull;{" "}
-            <strong className="text-white">{filteredUnitsCount}</strong>/
-            {totalUnits} 2BR units
-          </span>
+    <section className="mb-6 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 shadow-lg backdrop-blur sm:mb-8 sm:p-6">
+      <div
+        className={`flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between ${
+          mobileOpen ? "mb-5 border-b border-slate-800/80 pb-4" : "lg:mb-5 lg:border-b lg:border-slate-800/80 lg:pb-4"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start sm:gap-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+              Filters
+            </h2>
+            <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs text-slate-300">
+              <strong className="text-white">{filteredUnitsCount}</strong>/
+              {totalUnits} units &bull;{" "}
+              <strong className="text-white">{filteredBuildingsCount}</strong>/
+              {totalBuildings} bldgs
+            </span>
+          </div>
+
+          {/* Mobile Expand/Collapse Filters Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-expanded={mobileOpen}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 lg:hidden cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>
+              {mobileOpen ? "Hide" : "Filter"}
+              {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+            </span>
+            {mobileOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end sm:gap-3">
           {/* Sort By Category + Direction Toggle */}
           <SortControls
             selectId="sort-by-select"
-            label="Sort By:"
+            label="Sort:"
             sortBy={filters.sortBy}
             sortDirection={filters.sortDirection}
             onSortChange={(sortBy, sortDirection) =>
@@ -159,15 +198,19 @@ export function FilterBar({
           <button
             type="button"
             onClick={resetFilters}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset Filters
+            Reset
           </button>
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div
+        className={`${
+          mobileOpen ? "grid" : "hidden lg:grid"
+        } gap-5 sm:gap-6 lg:grid-cols-12`}
+      >
         {/* Westchester Cities Multi-Select */}
         <div className="lg:col-span-5">
           <label className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-400">
@@ -251,7 +294,7 @@ export function FilterBar({
             />
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:flex lg:flex-wrap">
             <button
               type="button"
               onClick={() =>

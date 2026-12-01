@@ -189,7 +189,7 @@ export function ImasFeedbackModal() {
             dialogRef.current.returnValue = "";
           }
         }}
-        className="m-auto w-[min(92vw,32rem)] rounded-2xl border border-slate-700/80 bg-slate-900 p-0 text-slate-100 shadow-2xl"
+        className="m-auto max-h-[90dvh] w-[min(94vw,32rem)] overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-900 p-0 text-slate-100 shadow-2xl"
       >
         <div className="p-6">
           <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">

@@ -16,6 +16,7 @@ import {
 import { BaselineApartmentBanner } from "@/components/BaselineApartmentBanner";
 import { BuildingGrid } from "@/components/BuildingGrid";
 import { FilterBar } from "@/components/FilterBar";
+import { ImasFeedbackModal } from "@/components/ImasFeedbackModal";
 import { SortControls } from "@/components/SortControls";
 import {
   isWithinAprilTargetWindow,
@@ -360,9 +361,12 @@ export default function HomePage() {
       {/* Header Banner */}
       <header className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-8 shadow-xl backdrop-blur">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            Westchester Luxury 2BR Tracker
-          </h1>
+          <div className="flex flex-wrap items-center gap-4">
+            <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+              Westchester Luxury 2BR Tracker
+            </h1>
+            <ImasFeedbackModal />
+          </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">

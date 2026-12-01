@@ -39,6 +39,20 @@ rules_version = '2';
 //   - evaluations: map (optional, client-mutable { zach?, ima? } quick reviews)
 //   - last_reviewed_at: string <= 64 chars (optional, ISO UTC timestamp)
 //
+// Collection: feedback
+// Document ID: {feedbackId} (auto-generated via addDoc)
+// Fields (all required on create; read/update/delete denied to clients,
+// processed by backend Admin SDK):
+//   - sender_name: string (required, exact literal "Ima")
+//   - sender_email: string (required, exact literal "iottoduring@gmail.com")
+//   - recipient_email: string (required, exact literal "zachary.zweibel@gmail.com")
+//   - category: string (required, enum: "Feature Idea" | "Bug / Glitch" |
+//     "Building / Filter Request" | "General")
+//   - message: string (required, 5..2000 chars)
+//   - page_url: string (required, 0..500 chars)
+//   - created_at: string (required, 10..64 chars, ISO UTC timestamp)
+//   - emailed_at: null (required, must be null on create; set by Admin SDK)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -225,6 +239,43 @@ service cloud.firestore {
                  isValidTimestampString(request.resource.data.last_reviewed_at)));
     }
 
+    function isValidFeedback(data) {
+      let allowedKeys = [
+        'sender_name',
+        'sender_email',
+        'recipient_email',
+        'category',
+        'message',
+        'page_url',
+        'created_at',
+        'emailed_at'
+      ];
+      return data.keys().hasOnly(allowedKeys) &&
+             data.keys().hasAll(allowedKeys) &&
+             data.sender_name is string &&
+             data.sender_name == 'Ima' &&
+             data.sender_email is string &&
+             data.sender_email == 'iottoduring@gmail.com' &&
+             data.recipient_email is string &&
+             data.recipient_email == 'zachary.zweibel@gmail.com' &&
+             data.category is string &&
+             data.category in [
+               'Feature Idea',
+               'Bug / Glitch',
+               'Building / Filter Request',
+               'General'
+             ] &&
+             data.message is string &&
+             data.message.size() >= 5 &&
+             data.message.size() <= 2000 &&
+             data.page_url is string &&
+             data.page_url.size() <= 500 &&
+             data.created_at is string &&
+             data.created_at.size() >= 10 &&
+             data.created_at.size() <= 64 &&
+             data.emailed_at == null;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -241,6 +292,12 @@ service cloud.firestore {
       allow read: if true;
       allow create, delete: if false;
       allow update: if isValidUnitEvaluationUpdate();
+    }
+
+    // "Ima's Feedback" submissions (write-only from client; read/emailed by Admin SDK)
+    match /feedback/{feedbackId} {
+      allow create: if isValidFeedback(request.resource.data);
+      allow read, update, delete: if false;
     }
 
     // Default deny-all for any unmatched collections or subcollections

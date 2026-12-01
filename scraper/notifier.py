@@ -861,6 +861,80 @@ class EmailNotifier:
 
         return total_dispatched
 
+    def send_feedback_email_sync(
+        self,
+        category: str,
+        message: str,
+        sender_name: str = "Ima",
+        sender_email: str = "iottoduring@gmail.com",
+        recipient_email: str = "zachary.zweibel@gmail.com",
+        page_url: str = "",
+        created_at: str = "",
+    ) -> bool:
+        """Send an HTML + plaintext feedback email from Ima to Zach via SMTP STARTTLS."""
+        if not self.is_configured:
+            logger.info("SMTP not configured; skipping feedback email dispatch.")
+            return False
+
+        import html as _html
+
+        subject = f"[Westchester Rentals] {sender_name}'s Feedback: {category}"
+        plain_body = (
+            f"From: {sender_name} ({sender_email})\n"
+            f"Category: {category}\n"
+            f"Submitted: {created_at or 'N/A'}\n"
+            + (f"Page: {page_url}\n" if page_url else "")
+            + f"\n{message}\n"
+        )
+        safe_category = _html.escape(category)
+        safe_sender = _html.escape(f"{sender_name} ({sender_email})")
+        safe_msg = _html.escape(message).replace("\n", "<br>")
+        safe_url = _html.escape(page_url)
+        safe_time = _html.escape(created_at or "")
+
+        html_body = f"""<!doctype html>
+<html>
+<body style="margin:0;padding:24px;background:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#e2e8f0;">
+  <div style="max-width:560px;margin:0 auto;background:#1e293b;border:1px solid #334155;border-radius:14px;overflow:hidden;">
+    <div style="padding:18px 22px;background:linear-gradient(135deg,#be123c,#e11d48);color:#ffffff;">
+      <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.9;">Westchester Rentals Dashboard</div>
+      <div style="font-size:20px;font-weight:700;margin-top:4px;">{ _html.escape(sender_name) }'s Feedback — {safe_category}</div>
+    </div>
+    <div style="padding:22px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;color:#94a3b8;font-size:12px;">
+        <strong style="color:#e2e8f0;">From:</strong> {safe_sender}<br>
+        {f'<strong style="color:#e2e8f0;">Submitted:</strong> {safe_time}<br>' if safe_time else ''}
+        {f'<strong style="color:#e2e8f0;">Page:</strong> <a href="{safe_url}" style="color:#38bdf8;">{safe_url}</a>' if safe_url else ''}
+      </p>
+      <div style="padding:14px 16px;background:#0f172a;border:1px solid #334155;border-radius:10px;color:#f8fafc;">
+        {safe_msg}
+      </div>
+    </div>
+  </div>
+</body>
+</html>"""
+
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = self.smtp_user
+        msg["To"] = recipient_email
+        msg["Reply-To"] = sender_email
+        msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+        try:
+            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=20) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(self.smtp_user, self.smtp_pass)
+                server.sendmail(self.smtp_user, [recipient_email], msg.as_string())
+            logger.info("Successfully dispatched feedback email to %s", recipient_email)
+            return True
+        except Exception as exc:
+            logger.error("Failed to dispatch feedback email: %s", exc)
+            return False
+
 
 class WebhookNotifier:
     """

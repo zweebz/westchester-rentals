@@ -373,6 +373,69 @@ def ingest_building_units_to_firestore(
     return diff_events
 
 
+async def dispatch_pending_feedback_emails(
+    db: Any,
+    email_notifier: EmailNotifier,
+    dry_run: bool = False,
+) -> int:
+    """
+    Query Firestore `feedback` documents where `emailed_at == None` and email them
+    to Zach via the existing SMTP notifier, then stamp `emailed_at`.
+    """
+    feedback_col = db.collection("feedback")
+    if FieldFilter is not None:
+        pending_docs = feedback_col.where(
+            filter=FieldFilter("emailed_at", "==", None)
+        ).stream()
+    else:
+        pending_docs = feedback_col.where("emailed_at", "==", None).stream()
+
+    sent_count = 0
+    for snap in pending_docs:
+        data = snap.to_dict() or {}
+        message = str(data.get("message") or "").strip()
+        if not message:
+            continue
+        category = str(data.get("category") or "General").strip()
+        sender_name = str(data.get("sender_name") or "Ima").strip()
+        sender_email = str(data.get("sender_email") or "iottoduring@gmail.com").strip()
+        recipient_email = str(
+            data.get("recipient_email") or "zachary.zweibel@gmail.com"
+        ).strip()
+        page_url = str(data.get("page_url") or "").strip()
+        created_at = str(data.get("created_at") or "").strip()
+
+        if dry_run:
+            logger.info(
+                "[DRY-RUN] Would email pending feedback %s (%s) from %s to %s",
+                snap.id,
+                category,
+                sender_email,
+                recipient_email,
+            )
+            sent_count += 1
+            continue
+
+        ok = await asyncio.to_thread(
+            email_notifier.send_feedback_email_sync,
+            category=category,
+            message=message,
+            sender_name=sender_name,
+            sender_email=sender_email,
+            recipient_email=recipient_email,
+            page_url=page_url,
+            created_at=created_at,
+        )
+        if ok:
+            feedback_col.document(snap.id).set(
+                {"emailed_at": datetime.now(timezone.utc).isoformat()},
+                merge=True,
+            )
+            sent_count += 1
+
+    return sent_count
+
+
 def _has_user_evaluations(doc_data: Dict[str, Any]) -> bool:
     """Return True if a Firestore unit document has any saved Zach/Ima reviews or scorecard data."""
     evals = doc_data.get("evaluations")
@@ -635,6 +698,13 @@ async def run_all_scrapers(
     dispatched_emails = await email_notifier.dispatch_events(
         all_diff_events, dry_run=dry_run
     )
+
+    if db is not None:
+        await dispatch_pending_feedback_emails(
+            db=db,
+            email_notifier=email_notifier,
+            dry_run=dry_run,
+        )
 
     _print_run_summary(
         all_scraped_units=all_scraped_units,

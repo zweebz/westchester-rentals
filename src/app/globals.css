@@ -39,4 +39,29 @@ body {
   right: 4px !important;
 }
 
+/* Native Modal Dialog Scroll Containment & Backdrop */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+/* Deferred Form Validation (:user-invalid) */
+.feedback-textarea:user-invalid {
+  border-color: #f43f5e;
+}
+
+.feedback-textarea:user-invalid + .feedback-error-msg {
+  display: flex;
+}
+
+.feedback-error-msg {
+  display: none;
+}
+
 

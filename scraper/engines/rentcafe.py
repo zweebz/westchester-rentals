@@ -151,11 +151,10 @@ class RentCafeEngine(BaseScraperEngine):
         seen_units: Dict[str, ScrapedUnitPayload] = {}
 
         async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True, timeout=12.0) as client:
+            # 1. Check for embedded or direct SightMap widgets across all pages first
             for page in pages:
                 page_url = page.get("url") or self.building.website_url
                 body = page.get("body") or ""
-
-                # 1. Check for embedded or direct SightMap widgets (e.g. 360 Huguenot, Stella, The Continuum)
                 if "sightmap.com" in body or "sightmap.com" in page_url:
                     sightmap_units = await self.fetch_sightmap_with_tracking(
                         client, body or page_url, self.building.website_url
@@ -164,27 +163,33 @@ class RentCafeEngine(BaseScraperEngine):
                         if unit.bedrooms == 2:
                             seen_units[unit.unit_number] = unit
 
-                if not body:
-                    continue
+            # 2-3. Parse JSON / HTML only when SightMap API did not already provide authoritative unit inventory
+            if not self.last_sightmap_api_verified:
+                for page in pages:
+                    page_url = page.get("url") or self.building.website_url
+                    body = page.get("body") or ""
+                    if not body:
+                        continue
 
-                # 2. Try direct JSON payload if endpoint returned JSON
-                for unit in self._parse_json_string(body, page_url):
-                    if unit.bedrooms == 2:
-                        seen_units[unit.unit_number] = unit
+                    # 2. Try direct JSON payload if endpoint returned JSON
+                    for unit in self._parse_json_string(body, page_url):
+                        if unit.bedrooms == 2:
+                            seen_units[unit.unit_number] = unit
 
-                # 3. Parse HTML via BeautifulSoup (RentCafe tables, cards, and JSON-LD)
-                soup = BeautifulSoup(body, "html.parser")
-                for unit in self._parse_avail_unit_rows(soup, page_url):
-                    if unit.bedrooms == 2:
-                        seen_units[unit.unit_number] = unit
+                    # 3. Parse HTML via BeautifulSoup (unit rows and embedded scripts before marketing floorplan cards)
+                    soup = BeautifulSoup(body, "html.parser")
+                    for unit in self._parse_avail_unit_rows(soup, page_url):
+                        if unit.bedrooms == 2:
+                            seen_units[unit.unit_number] = unit
 
-                for unit in self._parse_floorplan_cards(soup, page_url):
-                    if unit.bedrooms == 2 and unit.unit_number not in seen_units:
-                        seen_units[unit.unit_number] = unit
+                    for unit in self._parse_embedded_scripts(soup, page_url):
+                        if unit.bedrooms == 2 and unit.unit_number not in seen_units:
+                            seen_units[unit.unit_number] = unit
 
-                for unit in self._parse_embedded_scripts(soup, page_url):
-                    if unit.bedrooms == 2 and unit.unit_number not in seen_units:
-                        seen_units[unit.unit_number] = unit
+                    if not seen_units:
+                        for unit in self._parse_floorplan_cards(soup, page_url):
+                            if unit.bedrooms == 2 and unit.unit_number not in seen_units:
+                                seen_units[unit.unit_number] = unit
 
             # 3b. Direct SightMap fallback if property site stripped/blocked the embed (e.g. datacenter IP WAF)
             if not seen_units and not self.last_sightmap_api_verified:
@@ -274,11 +279,12 @@ class RentCafeEngine(BaseScraperEngine):
                             if u.bedrooms == 2:
                                 results.append(u)
 
-                    if not results:
+                    if not results and not self.last_sightmap_api_verified:
                         soup = BeautifulSoup(content, "html.parser")
                         results.extend(self._parse_avail_unit_rows(soup, final_url))
-                        results.extend(self._parse_floorplan_cards(soup, final_url))
                         results.extend(self._parse_embedded_scripts(soup, final_url))
+                        if not results:
+                            results.extend(self._parse_floorplan_cards(soup, final_url))
                 finally:
                     await browser.close()
         except RuntimeError:

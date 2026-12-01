@@ -118,7 +118,7 @@ class RealPageEngine(BaseScraperEngine):
                     if unit.bedrooms == 2:
                         seen_units[unit.unit_number] = unit
 
-            # 1b. Check for Knock Doorway widgets (e.g. The Illustrator -> doorway-api.knockrentals.com)
+            # 1b-2. Check authoritative unit APIs (Knock Doorway & SightMap) across all pages first
             knock_checked_communities: Set[str] = set()
             knock_checked_properties: Set[str] = set()
 
@@ -152,20 +152,26 @@ class RealPageEngine(BaseScraperEngine):
                         if unit.bedrooms == 2:
                             seen_units[unit.unit_number] = unit
 
-                if not body:
-                    continue
+            # 3-4. Fall back to embedded scripts / DOM floorplan cards only when unit APIs did not verify inventory
+            if not self.last_sightmap_api_verified and not knock_api_verified:
+                for page in pages:
+                    page_url = page.get("url") or self.building.website_url
+                    body = page.get("body") or ""
+                    if not body:
+                        continue
 
-                soup = BeautifulSoup(body, "html.parser")
+                    soup = BeautifulSoup(body, "html.parser")
 
-                # 3. Inspect embedded JSON / Next.js / RealPage state scripts
-                for unit in self._parse_realpage_scripts(soup, page_url):
-                    if unit.bedrooms == 2:
-                        seen_units[unit.unit_number] = unit
+                    # 3. Inspect embedded JSON / Next.js / RealPage state scripts
+                    for unit in self._parse_realpage_scripts(soup, page_url):
+                        if unit.bedrooms == 2:
+                            seen_units[unit.unit_number] = unit
 
-                # 4. Inspect DOM unit / floorplan cards
-                for unit in self._parse_dom_cards(soup, page_url):
-                    if unit.bedrooms == 2 and unit.unit_number not in seen_units:
-                        seen_units[unit.unit_number] = unit
+                    # 4. Inspect DOM unit / floorplan cards only if structured sources yielded 0 units
+                    if not seen_units:
+                        for unit in self._parse_dom_cards(soup, page_url):
+                            if unit.bedrooms == 2 and unit.unit_number not in seen_units:
+                                seen_units[unit.unit_number] = unit
 
             # 4b. Direct SightMap fallback if property site stripped/blocked the embed
             if not seen_units and not self.last_sightmap_api_verified:
@@ -246,10 +252,11 @@ class RealPageEngine(BaseScraperEngine):
                             if u.bedrooms == 2:
                                 results.append(u)
 
-                    if not results:
+                    if not results and not self.last_sightmap_api_verified:
                         soup = BeautifulSoup(content, "html.parser")
                         results.extend(self._parse_realpage_scripts(soup, final_url))
-                        results.extend(self._parse_dom_cards(soup, final_url))
+                        if not results:
+                            results.extend(self._parse_dom_cards(soup, final_url))
                 finally:
                     await browser.close()
         except RuntimeError:

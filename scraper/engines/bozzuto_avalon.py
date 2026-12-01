@@ -103,63 +103,64 @@ class BozzutoEngine(BaseScraperEngine):
                         if unit.bedrooms == 2:
                             seen_units[unit.unit_number] = unit
 
-        # 2. Parse Bozzuto DOM floor plan cards
-        for page in pages:
-            page_url = page.get("url") or self.building.website_url
-            body = page.get("body") or ""
-            if not body:
-                continue
-
-            soup = BeautifulSoup(body, "html.parser")
-            for card in soup.select(
-                ".floorplan-card, .bozzuto-unit, .unit-row, .fp-item, [data-bedrooms='2']"
-            ):
-                text = card.get_text(" ", strip=True)
-                if not re.search(r"\b2\s*(?:bed|br|bedroom)\b", text, re.I):
+        # 2. Parse Bozzuto DOM floor plan cards only when SightMap API did not already verify inventory
+        if not self.last_sightmap_api_verified:
+            for page in pages:
+                page_url = page.get("url") or self.building.website_url
+                body = page.get("body") or ""
+                if not body:
                     continue
 
-                title_el = card.select_one(".unit-number, .fp-name, h3, h4")
-                if not title_el:
-                    continue
-                unit_num = sanitize_unit_number(title_el.get_text(" ", strip=True))
-                rent = parse_currency(text)
-                if not unit_num or unit_num == "UNKNOWN":
-                    continue
-                if not is_valid_rent(rent):
-                    self.last_skipped_unpriced_count += 1
-                    logger.info(
-                        "Skipping unpriced/placeholder Bozzuto card for %s: unit=%s rent=%r",
-                        self.building.name,
-                        unit_num,
-                        rent,
+                soup = BeautifulSoup(body, "html.parser")
+                for card in soup.select(
+                    ".floorplan-card, .bozzuto-unit, .unit-row, .fp-item, [data-bedrooms='2']"
+                ):
+                    text = card.get_text(" ", strip=True)
+                    if not re.search(r"\b2\s*(?:bed|br|bedroom)\b", text, re.I):
+                        continue
+
+                    title_el = card.select_one(".unit-number, .fp-name, h3, h4")
+                    if not title_el:
+                        continue
+                    unit_num = sanitize_unit_number(title_el.get_text(" ", strip=True))
+                    rent = parse_currency(text)
+                    if not unit_num or unit_num == "UNKNOWN":
+                        continue
+                    if not is_valid_rent(rent):
+                        self.last_skipped_unpriced_count += 1
+                        logger.info(
+                            "Skipping unpriced/placeholder Bozzuto card for %s: unit=%s rent=%r",
+                            self.building.name,
+                            unit_num,
+                            rent,
+                        )
+                        continue
+
+                    if unit_num in seen_units:
+                        continue
+
+                    sqft_match = re.search(
+                        r"\b([0-9]{1,2},?[0-9]{3}|[7-9][0-9]{2})\s*(?:sq\.?\s*ft\.?|sf)\b",
+                        text,
+                        re.I,
                     )
-                    continue
+                    sqft = (
+                        int(sqft_match.group(1).replace(",", "")) if sqft_match else None
+                    )
 
-                if unit_num in seen_units:
-                    continue
-
-                sqft_match = re.search(
-                    r"\b([0-9]{1,2},?[0-9]{3}|[7-9][0-9]{2})\s*(?:sq\.?\s*ft\.?|sf)\b",
-                    text,
-                    re.I,
-                )
-                sqft = (
-                    int(sqft_match.group(1).replace(",", "")) if sqft_match else None
-                )
-
-                seen_units[unit_num] = ScrapedUnitPayload(
-                    unit_number=unit_num,
-                    layout="2BR / 2BA",
-                    bedrooms=2,
-                    bathrooms=2.0,
-                    sqft=sqft,
-                    rent_monthly=rent,
-                    gross_rent=rent,
-                    net_effective_rent=rent,
-                    available_date=parse_available_date(text),
-                    floorplan_name=title_el.get_text(" ", strip=True),
-                    direct_url=page_url,
-                )
+                    seen_units[unit_num] = ScrapedUnitPayload(
+                        unit_number=unit_num,
+                        layout="2BR / 2BA",
+                        bedrooms=2,
+                        bathrooms=2.0,
+                        sqft=sqft,
+                        rent_monthly=rent,
+                        gross_rent=rent,
+                        net_effective_rent=rent,
+                        available_date=parse_available_date(text),
+                        floorplan_name=title_el.get_text(" ", strip=True),
+                        direct_url=page_url,
+                    )
 
         # 3. Direct SightMap fallback if property site stripped/blocked the embed
         if not seen_units and not self.last_sightmap_api_verified:
